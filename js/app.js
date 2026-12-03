@@ -1,4 +1,4 @@
-import "./volleyball-video.js?v=full-game-1";
+import "./volleyball-video.js?v=player-box-1";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
