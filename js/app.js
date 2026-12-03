@@ -178,21 +178,49 @@ const cardioActivities = ["Laufen", "Gehen", "Radfahren", "Crosstrainer", "Ruder
 function cardioData(w) {
   const [prefix, activity, distance, ...extra] = w.title.split(" · ");
   if (prefix !== "Cardio" || !cardioActivities.includes(activity) || extra.length || !w.ended_at) return null;
+  if (activity === "Volleyball" && distance) {
+    const match = /^Aufwärmen (\d+) Min\., Einschlagen (\d+) Min\.$/.exec(distance);
+    if (match) {
+      const minutes = Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000);
+      const warmup = Number(match[1]), hitting = Number(match[2]);
+      return { activity, minutes, km: null, warmup, hitting, play: minutes - warmup - hitting };
+    }
+  }
   if (distance && !/^\d+(?:,\d+)? km$/.test(distance)) return null;
   const minutes = Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000);
   return { activity, minutes, km: distance ? Number(distance.replace(" km", "").replace(",", ".")) : null };
+}
+function volleyballFields(enabled) {
+  return `<fieldset data-phases ${enabled ? "" : "disabled hidden"}><legend>Spielzeit aufschlüsseln (optional)</legend>
+    <label>Aufwärmen in Minuten<input type="number" name="warmup" min="0" max="1440" step="1" inputmode="numeric"></label>
+    <label>Einschlagen in Minuten<input type="number" name="hitting" min="0" max="1440" step="1" inputmode="numeric"></label>
+    <small>Trage beide Zeiten ein, auch wenn eine davon 0 war.</small></fieldset>`;
 }
 function cardioForm() {
   const volleyball = parts()[1] === "volleyball";
   if (volleyball) return `<h1>Volleyball im Verein</h1><form id="cardioForm" class="card">
     <input type="hidden" name="activity" value="Volleyball">
     <label>Trainingsdauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
+    ${volleyballFields(true)}
     <button class="btn primary" type="submit">Vereinstraining speichern</button><a href="#training">Zurück zum Training</a></form>`;
   return `<h1>Cardio eintragen</h1><form id="cardioForm" class="card">
     <label>Sportart<select name="activity" id="cardioActivity">${cardioActivities.map(a => `<option>${a}</option>`).join("")}</select></label>
     <label>Dauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
     <label>Strecke in km (optional)<input type="number" name="km" min="0.01" max="9999" step="0.01" inputmode="decimal"></label>
+    ${volleyballFields(false)}
     <button class="btn primary" type="submit">Einheit speichern</button><a href="#training">Zurück zum Training</a></form>`;
+}
+function volleyballMonth(w) {
+  const month = new Date(w.started_at);
+  const sessions = S.workouts.filter(row => {
+    const date = new Date(row.started_at);
+    return date.getFullYear() === month.getFullYear() && date.getMonth() === month.getMonth();
+  }).map(cardioData).filter(data => data?.activity === "Volleyball");
+  const detailed = sessions.filter(data => Number.isFinite(data.play));
+  const play = detailed.reduce((sum, data) => sum + data.play, 0);
+  return `<section class="card"><h2>${month.toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</h2>
+    <p>${sessions.length} ${sessions.length === 1 ? "Einheit" : "Einheiten"} · ${sessions.reduce((sum, data) => sum + data.minutes, 0)} Min. Volleyball</p>
+    ${detailed.length ? `<p>Freies Spiel: ${play} Min. aus ${detailed.length} von ${sessions.length} erfassten Einheiten mit Zeitaufteilung.</p>` : ""}</section>`;
 }
 function cardioSummary(w, data) {
   const previous = S.workouts.filter(o => o.started_at < w.started_at && cardioData(o)?.activity === data.activity)
@@ -201,6 +229,8 @@ function cardioSummary(w, data) {
   const format = n => n.toLocaleString("de-DE", { maximumFractionDigits: 2 });
   return `<h1>${data.activity === "Volleyball" ? "Volleyball-Auswertung" : "Cardio-Auswertung"}</h1><section class="hero"><span class="hero-k">${L.fmtDT(w.started_at)}</span><h2>${data.activity}</h2>
     <p>${data.minutes} Min.${data.km ? ` · ${format(data.km)} km · Ø ${format(data.km * 60 / data.minutes)} km/h` : ""}</p></section>
+    ${data.play != null ? `<section class="card"><h2>Deine Spielzeit</h2><p><b>${data.play} Min. freies Spiel</b> · ${data.warmup} Min. Aufwärmen · ${data.hitting} Min. Einschlagen</p></section>` : ""}
+    ${data.activity === "Volleyball" ? volleyballMonth(w) : ""}
     ${prior ? `<section class="card"><h2>Letzte Einheit im Vergleich</h2><p>${L.fmtD(previous.started_at)} · ${prior.minutes} Min.${prior.km ? ` · ${format(prior.km)} km` : ""}</p></section>` : ""}
     <a class="btn" href="#training">Zum Training</a>`;
 }
@@ -1380,6 +1410,8 @@ document.addEventListener("change", ev => {
   const distance = ev.target.form.elements.km;
   distance.disabled = ev.target.value === "Volleyball";
   distance.closest("label").hidden = distance.disabled;
+  const phases = ev.target.form.querySelector("[data-phases]");
+  phases.hidden = phases.disabled = !distance.disabled;
 });
 
 document.addEventListener("change", async ev => {
@@ -1404,7 +1436,15 @@ document.addEventListener("submit", async ev => {
     if (f.querySelector("button").disabled || !f.reportValidity()) return;
     const { activity, minutes, km } = f.elements;
     const end = Date.now();
-    const title = ["Cardio", activity.value, ...(km?.value && activity.value !== "Volleyball" ? [km.valueAsNumber.toLocaleString("de-DE", { useGrouping: false }) + " km"] : [])].join(" · ");
+    const { warmup, hitting } = f.elements;
+    let phases = [];
+    if (activity.value === "Volleyball" && (warmup.value || hitting.value)) {
+      if (!warmup.value || !hitting.value) return toast("Bitte beide Phasen eintragen oder beide leer lassen.");
+      if (warmup.valueAsNumber + hitting.valueAsNumber > minutes.valueAsNumber)
+        return toast("Aufwärmen und Einschlagen dauern zusammen länger als die Einheit.");
+      phases = [`Aufwärmen ${warmup.valueAsNumber} Min., Einschlagen ${hitting.valueAsNumber} Min.`];
+    }
+    const title = ["Cardio", activity.value, ...phases, ...(km?.value && activity.value !== "Volleyball" ? [km.valueAsNumber.toLocaleString("de-DE", { useGrouping: false }) + " km"] : [])].join(" · ");
     f.querySelector("button").disabled = true;
     return guard(async () => {
       const w = await api.addCardio({ title, started_at: new Date(end - minutes.valueAsNumber * 60000).toISOString(), ended_at: new Date(end).toISOString() });
