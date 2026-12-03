@@ -64,21 +64,59 @@ function seek(video, time, signal) {
   });
 }
 
+// Read small patches inside the jersey, shorts and head in a downscaled frame.
+function appearance(pose, frame) {
+  const p = pose.points;
+  const midpoint = (a, b) => ({x: (a.x+b.x)/2, y: (a.y+b.y)/2});
+  const shoulders = midpoint(p[11],p[12]), hips = midpoint(p[23],p[24]);
+  const mix = (a,b,t) => ({x:a.x*(1-t)+b.x*t,y:a.y*(1-t)+b.y*t});
+  const samples = [mix(shoulders,hips,.28),mix(shoulders,hips,.67),
+    {x:hips.x,y:hips.y+pose.height*.22}, visible(p[0]) ? p[0] : null];
+  return samples.map(point => {
+    if (!point || point.x<0 || point.x>1 || point.y<0 || point.y>1) return null;
+    const x = Math.min(frame.width-1,Math.floor(point.x*frame.width));
+    const y = Math.min(frame.height-1,Math.floor(point.y*frame.height));
+    const rgb = [0,0,0]; let count=0;
+    for(let row=Math.max(0,y-1);row<=Math.min(frame.height-1,y+1);row++) {
+      for(let col=Math.max(0,x-1);col<=Math.min(frame.width-1,x+1);col++) {
+        const offset=(row*frame.width+col)*4;
+        for(let c=0;c<3;c++) rgb[c]+=frame.data[offset+c];
+        count++;
+      }
+    }
+    return rgb.map(v=>v/count);
+  });
+}
+function colorGap(a,b) {
+  let total=0, count=0;
+  a.forEach((v,i)=>{ if(v && b[i]) {
+    total+=Math.hypot(v[0]-b[i][0],v[1]-b[i][1],v[2]-b[i][2])/(255*Math.sqrt(3));
+    count++;
+  }});
+  return count>=3 ? total/count : 1;
+}
+function findAgain(candidates, signature) {
+  const ranked=candidates.map(p=>({p, gap:colorGap(p.colors,signature)})).sort((a,b)=>a.gap-b.gap);
+  if (!ranked.length || ranked[0].gap>.115 || (ranked[1] && ranked[1].gap-ranked[0].gap<.055)) return null;
+  return ranked[0].p;
+}
 class VolleyballVideo extends HTMLElement {
   connectedCallback() {
     this.innerHTML = `<h1>Volleyball-Videoanalyse</h1><section class="card">
       <label>Video auswählen<input type="file" accept="video/*"></label>
-      <p class="small muted">Dein Video bleibt auf diesem Gerät. Wähle eine Szene, pausiere und tippe auf den Oberkörper des Spielers. Die Analyse betrachtet bis zu 20 Sekunden ab dieser Stelle.</p>
+      <p class="small muted">Dein Video bleibt auf diesem Gerät. Wähle eine Szene, pausiere und tippe auf den Oberkörper des Spielers. BWAU analysiert das ganze Video und sucht den Spieler nach Unterbrechungen automatisch. Lass die Seite währenddessen geöffnet.</p>
       <div style="position:relative"><video hidden playsinline muted controls preload="auto" style="width:100%;height:auto"></video>
       <div data-pick hidden style="position:absolute;inset:0;cursor:crosshair"></div><span hidden aria-hidden="true" style="position:absolute;pointer-events:none;transform:translate(-50%,-50%);border:3px solid white;box-shadow:0 0 0 2px #111;border-radius:50%;width:18px;height:18px"></span></div>
       <button class="btn quiet" type="button" data-mark disabled>Spieler markieren</button><button class="btn" type="button" data-analyze disabled>Spieler analysieren</button>
-      <p role="status" aria-live="polite"></p></section><a href="#cardio/volleyball">Zurück zum Volleyball</a>`;
+      <button type="button" class="btn quiet" data-stop hidden>Analyse abbrechen</button><progress hidden style="width:100%"></progress><p role="status" aria-live="polite"></p></section><a href="#cardio/volleyball">Zurück zum Volleyball</a>`;
     const file = this.querySelector("input"), video = this.querySelector("video");
     const button = this.querySelector("[data-analyze]"), status = this.querySelector("[role=status]");
     const mark = this.querySelector("span"), picker = this.querySelector("[data-pick]"), choose = this.querySelector("[data-mark]");
+    const progress = this.querySelector("progress"), stop = this.querySelector("[data-stop]");
+    stop.onclick = () => { this.controller?.abort(); status.textContent = "Analyse abgebrochen."; };
     const clear = () => { mark.hidden = true; this.target = null; button.disabled = true; };
     file.onchange = () => {
-      this.release();
+      this.release(); progress.hidden = true;
       clear(); picker.hidden = true; choose.disabled = true; status.textContent = "";
       if (!file.files[0]) { video.removeAttribute("src"); video.load(); video.hidden = true; return; }
       this.url = URL.createObjectURL(file.files[0]); video.src = this.url; video.hidden = false;
@@ -105,6 +143,7 @@ class VolleyballVideo extends HTMLElement {
       this.busy = true; choose.disabled = button.disabled = file.disabled = true; video.pause(); video.controls = false;
       const controller = new AbortController(); this.controller = controller;
       const start = video.currentTime;
+      stop.hidden = false; progress.hidden = false; progress.value = 0; progress.max = 1;
       try {
         status.textContent = "Bewegungsmodell wird geladen …";
         const { FilesetResolver, PoseLandmarker } = await import(base + "/vision_bundle.mjs");
@@ -114,32 +153,62 @@ class VolleyballVideo extends HTMLElement {
           baseOptions: { modelAssetPath: model }, runningMode: "IMAGE", numPoses: 12
         });
         try {
-          const samples = Math.min(80, Math.ceil((video.duration - start) * 4));
-          if (!Number.isFinite(samples) || samples < 1) throw Error("Wähle eine Stelle vor dem Clipende.");
-          let target = this.target, tracked = 0, arms = 0, above = 0, knees = 0, bent = 0;
-          for (let i = 0; i < samples; i++) {
-            await seek(video, start + i / 4, controller.signal);
-            const poses = detector.detect(video).landmarks.map(torso);
-            target = nearest(poses, target, video.videoWidth / video.videoHeight);
-            if (!target) break;
-            tracked++;
-            const knee = bentKnee(target.points, video.videoWidth / video.videoHeight);
-            if (knee !== null) { knees++; if (knee) bent++; }
-            const raised = raisedHands(target.points);
-            if (raised !== null) { arms++; if (raised) above++; }
-            mark.style.left = (100 * target.x) + "%"; mark.style.top = (100 * target.y) + "%";
-            if (!(i % 4)) status.textContent = "Spieler wird verfolgt … " + (i / 4) + " s";
+          const samples = Math.ceil(video.duration * 4);
+          if (!Number.isSafeInteger(samples) || samples < 1) throw Error("Wähle ein Video mit lesbarer Dauer.");
+          const aspect = video.videoWidth / video.videoHeight;
+          const canvas = document.createElement("canvas");
+          canvas.width = 256; canvas.height = Math.min(512,Math.max(1,Math.round(256/aspect)));
+          const ctx = canvas.getContext("2d",{willReadFrequently:true});
+          function candidates() {
+            const poses=detector.detect(video).landmarks.map(torso).filter(Boolean);
+            ctx.drawImage(video,0,0,canvas.width,canvas.height);
+            const frame=ctx.getImageData(0,0,canvas.width,canvas.height);
+            for(const p of poses) p.colors=appearance(p,frame);
+            return poses;
           }
-          if (!tracked) throw Error("Spieler nicht eindeutig erkannt. Wähle ein klareres Bild und tippe mittig auf den Oberkörper.");
-          status.textContent = `Spieler in ${tracked} von ${samples} geplanten Stichproben verfolgt (4 pro Sekunde). ` +
-            (arms ? `In ${above} von ${arms} auswertbaren Bildern war mindestens eine Hand über Schulterhöhe. ` : "Die Hände waren für eine Auswertung zu selten sichtbar. ") +
-            (knees ? `In ${bent} von ${knees} Bildern lag ein sichtbarer Kniewinkel unter 120° (Schätzung aus der Kameraperspektive). ` : "") +
-            (tracked < samples ? "Verfolgung bei unklarer Zuordnung beendet." : "");
+          if (controller.signal.aborted) return;
+          const anchor=nearest(candidates(),this.target,aspect);
+          if(!anchor) throw Error("Spieler nicht eindeutig erkannt. Wähle eine klarere Szene und markiere den Oberkörper erneut.");
+          let tracked=0, arms=0, above=0, knees=0, bent=0, processed=0, recovered=0;
+          progress.max=samples;
+          // Walk both ways from the user-selected frame; process each timestamp only once.
+          const split=Math.min(samples,Math.ceil(start*4));
+          for(const direction of [1,-1]) {
+            let last=anchor, pending=null;
+            for(let i=direction===1 ? split : split-1; i>=0 && i<samples; i+=direction) {
+              await seek(video,i/4,controller.signal);
+              const people=candidates();
+              let target=last && nearest(people,last,aspect);
+              if(target && colorGap(target.colors,anchor.colors)>.18) target=null;
+              if(!target) {
+                const match=findAgain(people,anchor.colors);
+                if(match && pending && nearest([match],pending,aspect)) { target=match; recovered++; }
+                pending=match;
+              }
+              last=target;
+              mark.hidden=!target;
+              if(target) {
+                pending=null; tracked++;
+                const knee=bentKnee(target.points,aspect);
+                if(knee!==null) { knees++; if(knee) bent++; }
+                const raised=raisedHands(target.points);
+                if(raised!==null) { arms++; if(raised) above++; }
+                mark.style.left=(100*target.x)+"%"; mark.style.top=(100*target.y)+"%";
+              }
+              progress.value=++processed;
+              if(processed===1 || !(processed%4)) status.textContent=(target ? "Spieler verfolgt" : "Suche Spieler erneut")+
+                " · "+Math.floor(100*processed/samples)+" % des Videos geprüft";
+            }
+          }
+          status.textContent=`Gesamtes Video geprüft. Spieler in ${tracked} von ${samples} Bildern zugeordnet (4 Stichproben pro Sekunde), ${recovered}-mal wiedergefunden. `+
+            (arms ? `Hand über Schulterhöhe: ${above} von ${arms} auswertbaren Bildern. ` : "Keine auswertbaren Handpositionen. ")+
+            (knees ? `Sichtbarer Kniewinkel unter 120°: ${bent} von ${knees} Bildern (Schätzung aus Kameraperspektive).` : "");
         } finally { detector.close(); }
       } catch (e) {
-        if (!controller.signal.aborted) status.textContent = /^(Spieler |Wähle |Videobild )/.test(e.message) ? e.message : "Analyse konnte nicht geladen oder ausgeführt werden. Prüfe die Internetverbindung und versuche einen kürzeren Clip.";
+        if (!controller.signal.aborted) status.textContent = /^(Spieler |Wähle |Videobild )/.test(e.message) ? e.message : "Analyse konnte nicht geladen oder ausgeführt werden. Prüfe die Internetverbindung und öffne das Video erneut.";
       } finally {
-        if (!controller.signal.aborted) {
+        if (this.isConnected && this.controller === controller) {
+          stop.hidden = true; if (controller.signal.aborted) progress.hidden = true;
           this.busy = false; choose.disabled = file.disabled = false; video.controls = true; clear();
         }
       }

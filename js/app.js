@@ -1,4 +1,4 @@
-import "./volleyball-video.js";
+import "./volleyball-video.js?v=full-game-1";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
@@ -122,6 +122,7 @@ function render() {
   renderNav();
   if (!S.me) { view.innerHTML = loginView(); return }
   const r = route();
+  if (r === "volleyballvideo" && view.querySelector("volleyball-video")) { renderTimer(); return; }
   const err = S.error ? `<p class="err" role="alert">${esc(S.error)}</p>` : "";
   let html = "";
   if (r === "training") html = S.editPlan ? planEditor() : active ? workoutView() : S.pendingStart ? dayPickView() : startView();
