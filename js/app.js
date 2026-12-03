@@ -1,3 +1,4 @@
+import "./volleyball-video.js";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
@@ -70,7 +71,7 @@ function saveRest() {
 
 const parts = () => location.hash.slice(1).split("/").map(p => { try { return decodeURIComponent(p) } catch { return p } });
 const route = () => parts()[0] || "training";
-const PARENT = { cardio: "training", analyse: "training", workout: "profil", person: "feed", uebung: "fortschritt" };
+const PARENT = { volleyballvideo: "training", cardio: "training", analyse: "training", workout: "profil", person: "feed", uebung: "fortschritt" };
 const TABS = [
   ["training", "ph-barbell", "Training"], ["fortschritt", "ph-chart-line-up", "Fortschritt"],
   ["feed", "ph-users-three", "Feed"], ["rangliste", "ph-trophy", "Rangliste"], ["profil", "ph-user-circle", "Profil"],
@@ -127,6 +128,7 @@ function render() {
   else if (r === "fortschritt") html = progressView();
   else if (r === "feed") html = feedView();
   else if (r === "rangliste") html = leaderboardView();
+  else if (r === "volleyballvideo") html = "<volleyball-video></volleyball-video>";
   else if (r === "cardio") html = cardioForm();
   else if (r === "analyse") html = summaryView(+parts()[1]);
   else if (r === "workout") html = editWorkoutView(+parts()[1]);
@@ -198,12 +200,12 @@ function volleyballFields(enabled) {
 }
 function cardioForm() {
   const volleyball = parts()[1] === "volleyball";
-  if (volleyball) return `<h1>Volleyball im Verein</h1><form id="cardioForm" class="card">
+  if (volleyball) return `<h1>Volleyball im Verein</h1><a class="btn quiet" href="#volleyballvideo">Spieler im Video analysieren</a><form id="cardioForm" class="card">
     <input type="hidden" name="activity" value="Volleyball">
     <label>Trainingsdauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
     ${volleyballFields(true)}
     <button class="btn primary" type="submit">Vereinstraining speichern</button><a href="#training">Zurück zum Training</a></form>`;
-  return `<h1>Cardio eintragen</h1><form id="cardioForm" class="card">
+  return `<h1>Cardio eintragen</h1><a class="link" href="#volleyballvideo">Volleyball-Videoanalyse</a><form id="cardioForm" class="card">
     <label>Sportart<select name="activity" id="cardioActivity">${cardioActivities.map(a => `<option>${a}</option>`).join("")}</select></label>
     <label>Dauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
     <label>Strecke in km (optional)<input type="number" name="km" min="0.01" max="9999" step="0.01" inputmode="decimal"></label>
