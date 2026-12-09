@@ -271,7 +271,7 @@ function startView() {
         <span class="hero-k">Los geht's</span><h2>Erstes Training</h2>
         <p>Starte leer und füg Übungen hinzu, oder importiere deine Daten im Profil.</p>
         <button class="btn hero-b" data-act="startEmpty"><i class="ph ph-play"></i>Training starten</button></section>`}
-    ${new Date().getDay() === 4 ? `<a class="btn quiet" href="#cardio/volleyball"><i class="ph ph-volleyball"></i>Donnerstag · Volleyball eintragen</a>` : ""}
+    <a class="btn quiet" href="#cardio/volleyball"><i class="ph ph-volleyball"></i>Volleyball eintragen</a>
     <a class="btn quiet" href="#cardio"><i class="ph ph-heartbeat"></i>Cardio eintragen</a>
     ${rest.length ? `<section class="list"><h2>Weitere Trainings</h2>${rest.map(({ w, ex }) => `<div class="lrow"><button class="lmain" data-act="repeat" data-id="${w.id}">
         <span><b>${esc(w.title)}</b><span class="small muted">${ex.length} Übungen, ${ago(w.started_at)}</span></span><i class="ph ph-caret-right"></i></button></div>`).join("")}</section>` : ""}
