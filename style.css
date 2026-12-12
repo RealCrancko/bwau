@@ -1,10 +1,6 @@
-/* Layout: App-Spalte (max. 640px) mit fester Tab-Leiste unten; der Pausentimer schwebt als Insel oben.
-   Richtung: Kreideweiß + Kobalt (hell), Graphit + helles Kobalt (dunkel). Breite Archivo für Überschriften und Zahlen
-   wie auf Gym-Schildern, ruhige Hanken Grotesk für Text, JetBrains Mono für Gewichte und Wiederholungen.
-   Ecken: Flächen 16px, Bedienelemente 12px, Chips/Filter voll rund. Status steckt in Farbe der Zahl und im Chip, nicht in Rahmen. */
 :root{
-  --bg:#eceee9; --surface:#ffffff; --sunk:#e3e6e0; --ink:#12161a; --muted:#5b636a; --line:#d6dad3;
-  --accent:#2340d9; --accent-ink:#ffffff; --accent-soft:#dfe4fb;
+  --bg:#f1f4f8; --surface:#ffffff; --sunk:#eaf0f6; --ink:#101c30; --muted:#52647b; --line:#dae3ee;
+  --accent:#134fbb; --accent-ink:#ffffff; --accent-soft:#deecff;
   --up:#18794a; --up-bg:#dcefe3; --hold:#4b545c; --hold-bg:#e4e7e2;
   --stall:#9a5d00; --stall-bg:#f6e8cc; --down:#b3261e; --down-bg:#f8dedb;
   --island:#0b0c0d; --island-ink:#f4f5f2;
@@ -12,16 +8,25 @@
   --display:"Archivo","Arial Narrow",system-ui,sans-serif;
   --body:"Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
-  --nav-h:64px; --r-card:16px; --r-ctl:12px;
+  --nav-h:82px; --r-card:21px; --r-ctl:14px;
+  --night:#0d1d35; --lime:#c0fa63; --ice:#a6d6ff;
+  --depth:0 3px 12px rgb(22 47 81 / .045),0 1px 2px rgb(22 47 81 / .045);
   color-scheme:light;
 }
-@media (prefers-color-scheme: dark){:root{
-  --bg:#0e1113; --surface:#171b1f; --sunk:#1f252a; --ink:#ebeee9; --muted:#8f989e; --line:#283037;
-  --accent:#8b9cff; --accent-ink:#0e1113; --accent-soft:#232a4d;
+:root[data-theme="dark"]{
+  --bg:#0b111b; --surface:#151f2f; --sunk:#1e2b3f; --ink:#f3f7ff; --muted:#a6b6cc; --line:#2a394f;
+  --accent:#9acbff; --accent-ink:#0b111b; --accent-soft:#1b3655;
   --up:#5cd08e; --up-bg:#143022; --hold:#b2bbc2; --hold-bg:#22282e;
   --stall:#f0b54a; --stall-bg:#33280f; --down:#f2786d; --down-bg:#3a1a17;
-  --u0:#ff8a5c; --u1:#4fd1c2; --u2:#f07acb; --u3:#7fd46f; --u4:#f5c04a; --u5:#a891ff; --u-ink:#0e1113;
-  color-scheme:dark}}
+  --u0:#ff8a5c; --u1:#4fd1c2; --u2:#f07acb; --u3:#7fd46f; --u4:#f5c04a; --u5:#a891ff; --u-ink:#0b111b;
+  --depth:0 3px 14px rgb(0 0 0 / .12);color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){
+  --bg:#0b111b; --surface:#151f2f; --sunk:#1e2b3f; --ink:#f3f7ff; --muted:#a6b6cc; --line:#2a394f;
+  --accent:#9acbff; --accent-ink:#0b111b; --accent-soft:#1b3655;
+  --up:#5cd08e; --up-bg:#143022; --hold:#b2bbc2; --hold-bg:#22282e;
+  --stall:#f0b54a; --stall-bg:#33280f; --down:#f2786d; --down-bg:#3a1a17;
+  --u0:#ff8a5c; --u1:#4fd1c2; --u2:#f07acb; --u3:#7fd46f; --u4:#f5c04a; --u5:#a891ff; --u-ink:#0b111b;
+  --depth:0 3px 14px rgb(0 0 0 / .12);color-scheme:dark}}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--body);-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased}
@@ -165,11 +170,21 @@ h3 a:hover,.lifts a:hover{text-decoration:underline;text-underline-offset:3px}
 .p5{background:#5b6570;--h:20px}.p2{background:#7a838d;--h:18px}.p1{background:#9aa2ab;--h:16px}
 
 /* Navigation */
-nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
-nav.tabs a{flex:1;max-width:128px;height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:.72rem;font-weight:600;position:relative}
-nav.tabs a i{font-size:24px;padding:3px 16px;border-radius:999px}
-nav.tabs a[aria-current=page]{color:var(--ink)}
-nav.tabs a[aria-current=page] i{background:var(--accent-soft);color:var(--accent)}
+nav.tabs{
+  position:fixed;z-index:20;display:flex;align-items:center;
+  bottom:calc(10px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);
+  width:min(600px,calc(100% - 20px));padding:6px;border-radius:25px;
+  background:var(--night);color:#c3d1e4;box-shadow:0 8px 26px #03142b35;
+  border:1px solid #ffffff20
+}
+nav.tabs a{
+  flex:1;min-width:0;position:relative;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:4px;height:57px;border-radius:19px;
+  font-size:clamp(.61rem,2.7vw,.76rem);font-weight:650;text-decoration:none
+}
+nav.tabs a i{font-size:23px}
+nav.tabs a[aria-current=page]{background:var(--lime);color:var(--night)}
+nav.tabs a:focus-visible{outline-color:var(--ice)}
 nav.tabs a .dot{position:absolute;top:9px;right:calc(50% - 22px);width:8px;height:8px;border-radius:50%;background:var(--down)}
 
 /* Pausentimer als Insel oben (im Stil der Dynamic Island, bewusst in beiden Modi schwarz) */
@@ -180,7 +195,7 @@ nav.tabs a .dot{position:absolute;top:9px;right:calc(50% - 22px);width:8px;heigh
 .timer .bar i{display:block;height:100%;background:var(--island-ink);border-radius:3px;transition:width .25s linear}
 .timer button{background:rgb(255 255 255 / .12);border:0;color:var(--island-ink);border-radius:999px;padding:0 11px;cursor:pointer;min-height:36px;font:650 .85rem var(--body);display:inline-flex;align-items:center}
 .timer.over{background:var(--up)}
-.timer.over button{background:rgb(255 255 255 / .2)}
+.timer.over button{background:var(--night);color:white}
 @media (prefers-reduced-motion:no-preference){.timer{animation:island .35s cubic-bezier(.2,.9,.3,1.2)}@keyframes island{from{transform:translateX(-50%) scale(.6);opacity:0}}}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h) + 16px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:999px;max-width:calc(100% - 32px);font-weight:600}
@@ -188,19 +203,25 @@ nav.tabs a .dot{position:absolute;top:9px;right:calc(50% - 22px);width:8px;heigh
 .demo{background:var(--stall-bg);color:var(--stall);padding:9px 12px;border-radius:var(--r-ctl);font-size:.86rem}
 .login{max-width:380px;margin:9vh auto 0;width:100%}
 .login .mark{font-size:4.4rem;line-height:.9;letter-spacing:-.01em;color:var(--ink)}
-.login .mark::after{content:".";color:var(--accent)}
+.login .mark::after{content:".";color:var(--lime)}
 @media (max-width:420px){.tally b{font-size:1.5rem}.big{font-size:2rem}.stats b{font-size:1.3rem}.daypick button{min-height:118px}}
 @media (prefers-reduced-motion:no-preference){.tick{transition:background .15s,border-color .15s}}
 
 /* Training: große Fläche „Als Nächstes“ */
-.hero{background:var(--accent);color:var(--accent-ink);border-radius:22px;padding:20px 20px 18px;display:flex;flex-direction:column;gap:8px;position:relative;overflow:hidden}
-.hero::after{content:"";position:absolute;right:-40px;top:-40px;width:180px;height:180px;border-radius:50%;border:26px solid currentColor;opacity:.08;pointer-events:none}
-.hero-k{font:700 .78rem var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+.hero,.login-brand{background:linear-gradient(120deg,#0d1d35 15%,#14335b 75%,#1d4b77);color:white;border-radius:22px;padding:20px 20px 18px;display:flex;flex-direction:column;gap:8px;position:relative;overflow:hidden}
+.hero::after,.login-brand::after{
+  content:"";position:absolute;pointer-events:none;right:-115px;top:-150px;width:230px;height:440px;
+  border:2px solid #a6d6ff55;border-radius:50%;transform:rotate(32deg);
+  background:repeating-radial-gradient(ellipse closest-side,transparent 0 10px,#a6d6ff40 11px 12px);
+  mask-image:linear-gradient(to left,#000,transparent 96%)
+}
+.hero>*{position:relative;z-index:1}
+.hero-k{color:var(--ice);font:700 .78rem var(--body);letter-spacing:.06em;text-transform:uppercase;opacity:.8}
 .hero h2{font:900 2.5rem/1 var(--display);font-stretch:118%;letter-spacing:-.02em;text-wrap:balance}
 .hero p{opacity:.85}
 .hero-m{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.hero-m span{font-size:.82rem;font-weight:600;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
-.hero-b{background:var(--accent-ink);color:var(--accent);align-self:flex-start;margin-top:8px;padding:12px 22px;font-size:1rem}
+.hero-m span{color:white;font-size:.82rem;font-weight:600;padding:3px 10px;border-radius:999px;background:#ffffff1a}
+.hero-b{background:var(--lime);color:var(--night);align-self:flex-start;margin-top:8px;padding:12px 22px;font-size:1rem}
 
 /* Schlichte Listen statt gestapelter Kästen */
 .list{display:flex;flex-direction:column;gap:2px;margin-top:6px}
@@ -340,3 +361,129 @@ volleyball-video [data-status]:empty{display:none}
 
 volleyball-video [data-closeup]{width:100%;max-height:38vh;object-fit:contain;background:#101318;border-radius:12px}
 nav.tabs[hidden],.timer[hidden]{display:none}
+
+/* Shared surfaces and controls */
+html{scroll-padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px) + 22px)}
+main{gap:16px}
+main>*,.top>div,.spread>div,.card>*,.rank>*,.kpis>*{min-width:0}
+h1,h2,h3,.post-t,.lmain,.rank,.wolist,.kpis,.lifts{overflow-wrap:anywhere}
+h1{font-size:clamp(2rem,8vw,2.7rem);letter-spacing:-.045em}
+h2{letter-spacing:-.025em}
+h1+.muted{margin-top:5px}
+.card,.post,.list,.stats>div,.tally,.week,.login,.training-actions a,.vb-video-link{
+  box-shadow:var(--depth);outline:1px solid color-mix(in srgb,var(--line) 64%,transparent)
+}
+.card,.post{gap:14px}
+.list,.week{background:var(--surface);padding:17px;border-radius:var(--r-card);margin-top:0}
+.list .lrow:last-child .lmain{padding-bottom:8px}
+.lmain b{font-size:1.04rem}
+.btn,.pill,.tick,.react,.theme-switch button,.training-actions a{touch-action:manipulation}
+.btn{font-weight:700;min-height:48px}
+.btn.quiet,.lside{background:var(--sunk);color:var(--ink)}
+main>.btn.quiet{background:var(--surface)}
+.pills{gap:7px}
+.pill{min-height:42px;padding:8px 14px;overflow-wrap:anywhere}
+.pill[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+input,select,textarea{min-width:0}
+label.field,#cardioForm label,.vb-player label{font-weight:600;font-size:.92rem}
+#cardioForm label{display:grid;gap:6px}
+#cardioForm label[hidden]{display:none}
+input[type=number],.num,.day-strip,.goal-ring,.kpis{font-variant-numeric:tabular-nums}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mark,nav.tabs::before{font-style:italic;letter-spacing:-.055em;font-stretch:125%}
+.login{background:var(--surface);padding:22px;border-radius:26px;margin-top:clamp(8px,7vh,80px);gap:15px;max-width:430px}
+.login-brand{margin:-22px -22px 6px;padding:40px 22px;border-radius:26px 26px 0 0}
+.login .mark{position:relative;z-index:1;font-size:clamp(3rem,13vw,4.2rem);color:white;letter-spacing:-.055em}
+.login h1{font-size:1.6rem}
+.login .muted{margin-top:-8px}
+.theme-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:5px;background:var(--sunk);border-radius:16px}
+.theme-switch button{cursor:pointer;min-height:55px;display:grid;justify-items:center;align-content:center;gap:3px;border:0;border-radius:12px;background:none;color:var(--muted);font-size:.86rem;font-weight:700}
+.theme-switch i{font-size:1.3rem}
+.theme-switch button[aria-pressed=true]{background:var(--surface);color:var(--accent);box-shadow:var(--depth)}
+#profileForm>.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#profileForm label.field{width:auto!important}
+
+/* Training and session logging */
+.dashboard-heading{align-items:center;flex-wrap:nowrap}
+.dashboard-heading .mark{display:block;font-size:1.04rem;margin-bottom:5px}
+.goal-ring{display:grid;place-items:center;flex:none;width:74px;aspect-ratio:1;border-radius:50%;background:conic-gradient(var(--accent) var(--filled),var(--line) 0)}
+.goal-ring b{display:grid;grid-auto-flow:column;align-items:baseline;place-content:center;background:var(--surface);width:62px;aspect-ratio:1;border-radius:50%;font:850 1.4rem var(--display)}
+.goal-ring small{font-size:.85rem;color:var(--muted)}
+.training-week{padding:14px;gap:12px}
+.training-week .spread{font-size:.94rem}
+.training-week .vb-session{min-height:46px;padding-top:8px}
+.day-strip button{border-radius:14px;padding-block:9px}
+.day-strip button[aria-current]{box-shadow:inset 0 0 0 2px var(--accent)}
+.training-actions a{gap:8px;padding:14px 0}
+.training-actions a i,.vb-video-link i:first-child{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:var(--accent-soft);color:var(--accent)}
+.training-actions a:nth-child(2),.vb-video-link{background:var(--night);color:white}
+.training-actions a:nth-child(2) i,.vb-video-link i:first-child{background:var(--lime);color:var(--night)}
+.training-actions a:last-child i{background:var(--up-bg);color:var(--up)}
+.hero h2{font-size:clamp(1.9rem,8vw,2.65rem);letter-spacing:-.04em}
+.hero-b{border-radius:999px;font-weight:800}
+.hero-k{opacity:1;letter-spacing:.11em}
+.sets{grid-template-columns:1.6rem repeat(2,minmax(0,1fr)) 46px;row-gap:10px}
+.sets .h{letter-spacing:.04em}
+.tick{border-radius:15px;background:var(--sunk);border:none}
+.tick.on{color:var(--surface)}
+.timer .bar i{background:var(--lime)}
+.timer.over{background:var(--lime);color:var(--night)}
+.analysis-card summary{color:var(--ink)}
+.analysis-next{background:var(--accent-soft);padding:12px;border-radius:0 12px 12px 0}
+.analysis-sets{font-variant-numeric:tabular-nums}
+.analysis-sets th{color:var(--muted);font-size:.82rem}
+
+/* Activity, progress and friends */
+.tally{padding:17px 4px}
+.tally b,.stats b,.kpis b,.big{letter-spacing:-.04em}
+.stats>div{padding:14px 10px;overflow-wrap:anywhere}
+.post-t{font-size:1.65rem;letter-spacing:-.04em}
+.post .kpis,.comments{background:var(--sunk);padding:12px;border-radius:14px}
+.post .reacts{gap:5px;flex-wrap:wrap}
+.post .react{min-height:40px;padding-inline:9px;background:var(--sunk)}
+.rank{padding-block:14px;grid-template-columns:1.9rem 38px minmax(0,1fr) auto}
+.rank.first .pos{border-radius:10px;background:var(--lime);color:var(--night);line-height:32px}
+.rank.mine{margin:0 -8px;padding-inline:8px;border-radius:12px}
+.wolist a{padding-block:14px}
+.vb-video-link i:last-child{color:var(--ice)}
+.vb-video-link small{color:#c3d1e4}
+.vb-video-link b{font:800 1.18rem var(--display)}
+.vb-screen{border-radius:var(--r-card) var(--r-card) 0 0}
+.vb-result{background:var(--accent-soft)}
+.vb-controls .btn{padding-inline:0}
+.vb-setup input[type=file]{font:inherit}
+volleyball-video [data-closeup]{border-radius:16px}
+@media(max-width:370px){
+  main{padding-inline:12px}
+  .rank{gap:6px}
+  .training-actions a{font-size:.74rem}
+  .goal-ring{width:63px}.goal-ring b{width:53px}
+  .tally span{font-size:.7rem}
+  .post .kpis{grid-template-columns:repeat(2,1fr)}
+}
+@media(min-width:900px){
+  body:has(nav.tabs:not([hidden])){padding-left:220px}
+  main{max-width:760px;padding-top:36px}
+  nav.tabs{
+    inset:18px auto 18px 18px;width:202px;transform:none;
+    flex-direction:column;align-items:stretch;gap:6px;padding:18px 12px;overflow:auto
+  }
+  nav.tabs::before{content:"BWAU.";font-family:var(--display);font-weight:900;color:var(--lime);font-size:1.65rem;padding:10px 12px 28px}
+  nav.tabs a{max-width:none;flex:none;flex-direction:row;justify-content:flex-start;gap:14px;padding:0 14px;height:52px;font-size:1rem;border-radius:15px}
+  nav.tabs a .dot{right:12px;top:21px}
+  .training-actions a{display:flex;justify-content:center;gap:12px}
+  .training-actions a i{width:38px;height:38px}
+  .day-strip button{grid-auto-flow:column;justify-content:center;align-items:center;gap:8px;min-height:46px}
+  .hero{padding:28px}
+  .hero::after{right:0}
+  .login{margin-top:8vh}
+}
+@media(hover:hover){
+  .btn:hover,.training-actions a:hover,.pill:hover{filter:brightness(.94)}
+  .lmain:hover,.wolist a:hover,.vb-session:hover{color:var(--accent)}
+  nav.tabs a:not([aria-current]):hover{background:#ffffff12}
+}
+@media(prefers-reduced-motion:no-preference){
+  .btn,.training-actions a,.pill,.theme-switch button,nav.tabs a{transition:background-color .16s,color .16s,transform .16s}
+  .training-actions a:active{transform:scale(.97)}
+}

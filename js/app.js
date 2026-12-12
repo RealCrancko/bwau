@@ -8,6 +8,16 @@ import { nativeTimer, iPhoneWeb, shortcutURL, nativePause } from "./iphone-timer
 
 import { analyzeWorkout } from "./training-analysis.js?v=analyse-1";
 
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(preference) {
+  const dark = preference === "dark" || (preference === "auto" && systemTheme.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#0b111b" : "#f1f4f8";
+}
+let preference = document.documentElement.dataset.preference || "auto";
+systemTheme.addEventListener("change", () => applyTheme(preference));
+applyTheme(preference);
+
 const $ = s => document.querySelector(s);
 const view = $("#view");
 const esc = L.esc;
@@ -114,6 +124,7 @@ function renderNav() {
   const nav = $("#nav"); nav.hidden = !S.me;
   if (!S.me) return;
   const r = PARENT[route()] || route();
+  document.title = "BWAU · " + (TABS.find(([id]) => id === r)?.[2] || "Training");
   nav.innerHTML = TABS.map(([id, icon, label]) =>
     `<a href="#${id}" ${r === id ? 'aria-current="page"' : ""}><i class="ph ${icon}" aria-hidden="true"></i>${label}${id === "training" && active ? '<span class="dot" aria-label="Training läuft"></span>' : ""}</a>`).join("");
 }
@@ -145,7 +156,8 @@ let loginMode = "in";
 function loginView() {
   const reg = loginMode === "up";
   return `<form class="login stack" id="loginForm" novalidate>
-    <div class="mark" aria-label="BWAU">BWAU</div>
+    <div class="login-brand"><div class="mark" aria-label="BWAU">BWAU</div></div>
+    <h1>${reg ? "Konto erstellen" : "Anmelden"}</h1>
     <p class="muted">${reg ? "Neu hier? Such dir einen Namen und eine PIN aus." : "Melde dich mit deinem Namen und deiner PIN an."}</p>
     ${DEMO ? '<p class="demo">Demo-Modus: Noch keine Datenbank verbunden. Alles bleibt nur in diesem Browser.</p>' : ""}
     <label class="field" for="lname">Name<input id="lname" type="text" autocomplete="username" maxlength="20" required></label>
@@ -318,7 +330,10 @@ function startView() {
       ${p.user_id === S.me ? `<button class="lside" data-act="editPlan" data-id="${p.id}" aria-label="${esc(p.name)} bearbeiten"><i class="ph ph-pencil-simple"></i></button>`
                            : `<button class="lside" data-act="copyPlan" data-id="${p.id}" aria-label="${esc(p.name)} übernehmen"><i class="ph ph-copy"></i></button>`}
     </div>`;
-  return `<div class="top"><div><h1>Training</h1><p class="muted small">Diese Woche ${st.thisWeek} von ${S.profile?.weekly_goal ?? 3}${st.streak ? `, ${st.streak} ${st.streak === 1 ? "Woche" : "Wochen"} in Folge` : ""}</p></div><span class="mark">BWAU.</span></div>
+  const goal = S.profile?.weekly_goal ?? 3;
+  return `<div class="top dashboard-heading"><div><span class="mark">BWAU.</span><h1>Training</h1>
+      <p class="muted small">${st.thisWeek >= goal ? "Wochenziel erreicht" : "Einheiten diese Woche"}${st.streak ? ` · ${st.streak} ${st.streak === 1 ? "Woche" : "Wochen"} in Folge` : ""}</p></div>
+      <div class="goal-ring" role="img" aria-label="${st.thisWeek} von ${goal} Einheiten" style="--filled:${Math.min(100, st.thisWeek / goal * 100)}%"><b>${st.thisWeek}<small>/${goal}</small></b></div></div>
     ${weekOverview()}
     <div class="training-actions">
       <a href="#cardio/volleyball"><i class="ph ph-volleyball" aria-hidden="true"></i>Volleyball</a>
@@ -798,6 +813,12 @@ function profileView() {
   return `<div class="top"><div><h1>${esc(p.name)}</h1><p class="muted">${nTrain(n)}, ${nSets(S.sets.length)}${isAdmin() ? " <span class=\"chip\">Admin</span>" : ""}</p></div><span class="av me" style="width:48px;height:48px;font-size:1.4rem">${initials(p.name)}</span></div>
     ${(() => { const st = L.streak(S.workouts.filter(w => w.ended_at).map(w => w.started_at), p.weekly_goal ?? 3); return `<div class="card"><div class="spread"><h3>Diese Woche</h3>${streakBadge(st.streak)}</div>${pips(st.thisWeek, p.weekly_goal ?? 3)}</div>` })()}
     ${DEMO ? '<p class="demo">Demo-Modus: Noch keine Datenbank verbunden. Daten bleiben nur in diesem Browser, Freunde sehen sie nicht.</p>' : ""}
+    <section class="card"><h2>Darstellung</h2>
+      <div class="theme-switch" role="group" aria-label="Farbschema auf diesem Gerät">
+        ${[["auto","System","devices"],["light","Hell","sun"],["dark","Dunkel","moon"]].map(([key,label,icon]) =>
+          `<button data-act="theme" data-theme="${key}" aria-pressed="${preference === key}"><i class="ph ph-${icon}" aria-hidden="true"></i>${label}</button>`).join("")}
+      </div>
+    </section>
     <form class="card" id="profileForm">
       <h2>Einstellungen</h2>
       <div class="row" style="align-items:flex-end">
@@ -1332,6 +1353,12 @@ document.addEventListener("click", async ev => {
   const a = b.dataset.act, i = +b.dataset.i, j = +b.dataset.j;
   if (b.tagName === "BUTTON" && b.type !== "submit") ev.preventDefault();
   switch (a) {
+    case "theme":
+      preference = b.dataset.theme;
+      store.set("bwau.theme", preference);
+      applyTheme(preference);
+      for (const option of b.parentElement.children) option.setAttribute("aria-pressed", String(option === b));
+      return;
     case "weekDay": {
       const week = b.closest(".training-week");
       for (const day of week.querySelectorAll("[data-day]")) day.setAttribute("aria-pressed", String(day === b));
