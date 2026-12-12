@@ -1,3 +1,5 @@
+import { measure, describe, findMoments, drawJoints, skills } from "./volleyball-technique.js?v=court1";
+
 const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
 const model = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 const visible = point => point && (point.visibility ?? 1) >= 0.55;
@@ -22,25 +24,6 @@ function nearest(poses, target, aspect) {
   if (ranked[1] && ranked[1].distance - first.distance < scale * 0.22) return null;
   if (target.height && Math.abs(first.p.height / target.height - 1) > 0.5) return null;
   return first.p;
-}
-
-function raisedHands(points) {
-  const pairs = [[15, 11], [16, 12]];
-  if (!pairs.every(([w, s]) => visible(points[w]) && visible(points[s]))) return null;
-  return pairs.some(([w, s]) => points[w].y < points[s].y);
-}
-
-function bentKnee(points, aspect) {
-  const angles = [];
-  for (const [hip, knee, ankle] of [[23, 25, 27], [24, 26, 28]]) {
-    const [a, b, c] = [hip, knee, ankle].map(i => points[i]);
-    if (![a, b, c].every(visible)) continue;
-    const ax = (a.x - b.x) * aspect, ay = a.y - b.y;
-    const cx = (c.x - b.x) * aspect, cy = c.y - b.y;
-    const length = Math.hypot(ax, ay) * Math.hypot(cx, cy);
-    if (length > 0.0001) angles.push(Math.acos(Math.max(-1, Math.min(1, (ax * cx + ay * cy) / length))) * 180 / Math.PI);
-  }
-  return angles.length ? Math.min(...angles) < 120 : null;
 }
 
 function seek(video, time, signal) {
@@ -95,6 +78,28 @@ function colorGap(a,b) {
   }});
   return count>=3 ? total/count : 1;
 }
+// Predict one step ahead, with the original shirt colours as a fixed reference.
+function followPlayer(people, last, before, anchor, aspect) {
+  const ranked = [];
+  for (const pose of people) {
+    const gap = colorGap(pose.colors, anchor.colors);
+    const scale = pose.height / last.height;
+    if (gap > .18 || scale < .5 || scale > 1.5) continue;
+    const dx = (pose.x - last.x) * aspect / last.height;
+    const dy = (pose.y - last.y) / last.height;
+    if (Math.hypot(dx, dy) > 1.25) continue;
+    const vx = before ? (last.x - before.x) * aspect / last.height : 0;
+    const vy = before ? (last.y - before.y) / last.height : 0;
+    const distance = Math.hypot(dx - .6 * vx, dy - .6 * vy);
+    const score = distance + 2.8 * gap + .35 * Math.abs(1 - scale);
+    ranked.push({ pose, score });
+  }
+  ranked.sort((a, b) => a.score - b.score);
+  if (!ranked.length || ranked[0].score > 1.35) return null;
+  if (ranked[1] && ranked[1].score - ranked[0].score < .18) return null;
+  return ranked[0].pose;
+}
+
 function findAgain(candidates, signature) {
   const ranked=candidates.map(p=>({p, gap:colorGap(p.colors,signature)})).sort((a,b)=>a.gap-b.gap);
   if (!ranked.length || ranked[0].gap>.115 || (ranked[1] && ranked[1].gap-ranked[0].gap<.055)) return null;
@@ -137,32 +142,6 @@ function drawBox(mark,box,state) {
     borderColor:state==="pose"?"#83ff57":"#ffcb64",borderStyle:state==="pose"?"solid":"dashed"});
   mark.textContent=state==="pose"?"":state==="patch"?"Geschätzt":"Letzte Position";
 }
-function jointAngle(points, ids, aspect) {
-  const [a,b,c] = ids.map(i => points[i]);
-  if (![a,b,c].every(p => p && p.visibility >= .7)) return null;
-  const ax=(a.x-b.x)*aspect, ay=a.y-b.y, cx=(c.x-b.x)*aspect, cy=c.y-b.y;
-  const length=Math.hypot(ax,ay)*Math.hypot(cx,cy);
-  if (length <= .0001) return null;
-  return Math.round(Math.acos(Math.max(-1,Math.min(1,(ax*cx+ay*cy)/length)))*180/Math.PI);
-}
-function techniqueMeasures(points, aspect) {
-  return {ready:[[23,25,27],[24,26,28]].map(ids=>jointAngle(points,ids,aspect)),
-    pass:[[11,13,15],[12,14,16]].map(ids=>jointAngle(points,ids,aspect))};
-}
-function techniqueText(mode, sample) {
-  if (!sample) return "An dieser Stelle wurde keine Körperhaltung erkannt. Wähle eine Stelle mit sichtbaren Gelenken.";
-  const ready=mode==="ready", angles=sample[mode];
-  const values=angles.flatMap((angle,i)=>angle===null?[]:[(i===0?"links ":"rechts ")+angle+"°"]);
-  if (!values.length) return "Die benötigten Gelenke sind für eine Einschätzung zu schlecht sichtbar.";
-  const range=angles.filter(x=>x!==null);
-  const observation=(ready?"Kniewinkel":"Ellenbogenwinkel")+" im Kamerabild: "+values.join(", ")+". ";
-  if (ready) return observation+(Math.min(...range)>=155 ?
-    "Deine sichtbaren Beine wirken fast gestreckt. Wenn du auf den Angriff wartest, probiere leicht gebeugte Knie und halte die Hände locker vor dem Körper." :
-    "Eine Kniebeugung ist sichtbar. Spiele die Szene weiter: Kommst du aus dieser Position direkt mit dem ersten Schritt zum Ball?");
-  return observation+(range.length===1?"Nur ein Arm ist auswertbar. Wähle für den Vergleich eine Stelle mit beiden Unterarmen im Bild." :
-    Math.min(...range)<150?"Mindestens ein Arm wirkt angewinkelt. Wenn das der Baggerkontakt ist, prüfe, ob du deine Unterarme vorher zu einer ruhigen Fläche zusammenführen kannst." :
-    "Beide Arme wirken weitgehend gestreckt. Achte beim Abspielen darauf, ob deine Unterarme beim Kontakt zusammenbleiben und die Fläche zum Zuspielziel zeigt.");
-}
 function trackingGaps(samples) {
   const ranges = [];
   let current = null;
@@ -178,174 +157,428 @@ function trackingGaps(samples) {
   return ranges;
 }
 
-function sampleTime(index) {
-  const seconds = (index % 240 / 4).toFixed(2).padStart(5, "0").replace(".", ",");
-  return Math.floor(index / 240) + ":" + seconds;
+
+function clock(seconds) {
+  const ticks = Math.round(seconds * 100);
+  return Math.floor(ticks / 6000) + ":" + (ticks % 6000 / 100).toFixed(2).padStart(5,"0").replace(".",",");
 }
+
+export function scanWindow(duration, start, detail) {
+  if (!Number.isFinite(duration) || duration <= 0) throw Error("Wähle ein Video mit lesbarer Dauer.");
+  const rate = detail ? 12 : 4;
+  const from = detail ? Math.max(0, start - 4) : 0;
+  const until = detail ? Math.min(duration, start + 4) : duration;
+  const count = Math.ceil((until - from) * rate - 1e-8);
+  if (!Number.isSafeInteger(count) || count < 1) throw Error("Wähle ein Video mit lesbarer Dauer.");
+  return { rate, from, until, count, time: i => from + i / rate };
+}
+
+async function scan(video, detector, target, detail, signal, report) {
+  const start = video.currentTime;
+  const window = scanWindow(video.duration, start, detail);
+  const { count, rate, from } = window;
+  const aspect = video.videoWidth / video.videoHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = Math.min(512, Math.max(1, Math.round(256 / aspect)));
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  function detect() {
+    const people = detector.detect(video).landmarks.map(torso).filter(Boolean);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    for (const p of people) p.colors = appearance(p, frame);
+    return { people, frame };
+  }
+  const seed = detect();
+  const anchor = nearest(seed.people, target, aspect);
+  if (!anchor) throw Error("Spieler nicht eindeutig erkannt. Wähle eine klarere Szene und markiere den Oberkörper erneut.");
+  const samples = new Array(count);
+  const split = Math.min(count, Math.ceil((start - from) * rate));
+  let tracked = 0, processed = 0, recovered = 0;
+  for (const direction of [1, -1]) {
+    let last = anchor, before = null, pending = null, missed = 0;
+    let box = bodyBox(anchor, aspect), prior = seed.frame;
+    for (let i = direction === 1 ? split : split - 1; i >= 0 && i < count; i += direction) {
+      await seek(video, window.time(i), signal);
+      const { people, frame } = detect();
+      let player = last && followPlayer(people, last, before, anchor, aspect);
+      if (!player) {
+        const match = findAgain(people, anchor.colors);
+        if (match && pending && nearest([match], pending, aspect)) {
+          player = match;
+          recovered++;
+        }
+        pending = match;
+      }
+      before = last;
+      last = player;
+      missed = player ? 0 : missed + 1;
+      const moved = !player && missed <= rate * 2 && followPatch(prior, frame, box);
+      box = player ? bodyBox(player, aspect) : moved || box;
+      const state = player ? "pose" : moved ? "patch" : "lost";
+      samples[i] = { box, state, technique: player ? measure(player, aspect) : null };
+      prior = frame;
+      if (player) { pending = null; tracked++; }
+      report(samples[i], ++processed, count);
+    }
+  }
+  return { ...window, samples, tracked, recovered, start };
+}
+
+function drawDetail(canvas, video, overlay, box) {
+  const width = video.videoWidth, height = video.videoHeight;
+  const size = Math.max(width * (box[2] - box[0]), height * (box[3] - box[1]), 1) * 1.18;
+  const cropWidth = Math.min(size, width), cropHeight = Math.min(size, height);
+  const x = Math.max(0, Math.min(width - cropWidth, width * (box[0] + box[2]) / 2 - cropWidth / 2));
+  const y = Math.max(0, Math.min(height - cropHeight, height * (box[1] + box[3]) / 2 - cropHeight / 2));
+  canvas.width = 640;
+  canvas.height = Math.round(canvas.width * cropHeight / cropWidth);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, x, y, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+  const sx = overlay.width / width, sy = overlay.height / height;
+  ctx.drawImage(overlay, x * sx, y * sy, cropWidth * sx, cropHeight * sy, 0, 0, canvas.width, canvas.height);
+}
+
+const template = `
+  <div class="spread"><h1>Videoanalyse</h1><a class="link" href="#cardio/volleyball">Volleyball</a></div>
+  <section class="card vb-setup">
+    <label class="field">Video auf diesem Gerät auswählen<input type="file" accept="video/*"></label>
+    <details><summary>Tipps für die Aufnahme</summary><p>Filme im Querformat von außerhalb des Felds, etwa auf Brusthöhe. Für die Annahme eignet sich ein schräger Blick von vorn, für den Schlag eher von der Seite. Lass Hände, Füße und Ball im Bild.</p></details>
+    <p class="small muted">Das Video bleibt auf deinem Gerät. Pausiere, sobald du gut zu sehen bist, und markiere deinen Oberkörper. Lass die Seite während der Analyse geöffnet.</p>
+  </section>
+  <section class="card vb-player" hidden>
+    <div class="vb-screen">
+      <video playsinline muted controls preload="auto"></video>
+      <canvas data-pose width="1280" height="720" hidden></canvas>
+      <div data-pick hidden></div><span data-box hidden aria-hidden="true"></span>
+    </div>
+    <div class="vb-controls" hidden>
+      <button class="btn quiet" type="button" data-prev aria-label="Messpunkt zurück">−</button>
+      <output data-time></output>
+      <button class="btn quiet" type="button" data-next aria-label="Messpunkt vor">+</button>
+      <select aria-label="Tempo" data-speed><option value="1">1×</option><option value=".5">0,5×</option><option value=".25">0,25×</option></select>
+    </div>
+    <div class="stack" data-setup>
+      <label class="field">Analyseumfang<select data-range>
+        <option value="full">Ganzes Video · 4 Bilder/s</option>
+        <option value="detail">Detail · ±4 Sekunden · 12 Bilder/s</option>
+      </select></label>
+      <button class="btn quiet" type="button" data-mark disabled>Spieler markieren</button>
+      <button class="btn" type="button" data-analyze disabled>Analyse starten</button>
+    </div>
+    <button class="btn quiet" type="button" data-stop hidden>Analyse abbrechen</button>
+    <progress hidden></progress><p data-status class="small" role="status"></p>
+    <div data-tech class="stack" hidden>
+      <label class="field">Technik<select data-skill></select></label>
+      <div class="vb-pair"><button type="button" class="btn ghost" data-moment>Nächste Szene</button>
+        <button type="button" class="btn quiet" data-loop aria-pressed="false">Szene loopen</button></div>
+      <p class="muted small" data-cue></p>
+      <button class="btn" type="button" data-review>Diese Stelle auswerten</button>
+      <div class="stack" data-advice hidden>
+        <canvas data-closeup aria-label="Vergrößerter Bildausschnitt mit gemessenen Gelenken"></canvas>
+        <div class="stack vb-result" data-values role="status"></div>
+      </div>
+      <p class="small muted">Prüfe, ob der Rahmen bei dir liegt. Die Winkel sind Schätzungen aus der Kameraperspektive. Ballkontakt und Bewegungsart musst du selbst bestätigen.</p>
+    </div>
+  </section>
+  <section data-report class="card" hidden>
+    <h2>Spielerverfolgung</h2>
+    <div class="vb-quality"><strong data-percent></strong><p data-coverage></p></div>
+    <p data-posture class="small"></p>
+    <canvas data-strip width="900" height="24" aria-hidden="true"></canvas>
+    <p class="small muted">Grün bedeutet zugeordnet, Gelb geschätzt und Rot verloren. Die Quote zeigt die Abdeckung, die Person kann verwechselt werden.</p>
+    <div class="stack" data-gaps hidden>
+      <label class="field">Unsichere Abschnitte<select data-gap></select></label>
+      <button class="btn quiet" type="button" data-jump>Abschnitt ansehen</button>
+    </div>
+    <button class="btn ghost" type="button" data-reset>Hier neu markieren und analysieren</button>
+  </section>`;
 
 class VolleyballVideo extends HTMLElement {
   connectedCallback() {
-    this.innerHTML = `<h1>Volleyball-Videoanalyse</h1><section class="card">
-      <details><summary>Handy fürs Filmen aufstellen</summary><p>Für Abwehr und Annahme: Querformat, außerhalb des Spielfelds schräg seitlich, möglichst auf Brusthöhe. Richte das Bild auf deinen Spielbereich. Prüfe vor dem Start, ob Füße, Hände und der ankommende Ball ins Bild passen.</p></details><label>Video auswählen<input type="file" accept="video/*"></label>
-      <p class="small muted">Dein Video bleibt auf diesem Gerät. Wähle eine Szene, pausiere und tippe auf den Oberkörper des Spielers. BWAU analysiert das ganze Video und sucht den Spieler nach Unterbrechungen automatisch. Lass die Seite währenddessen geöffnet.</p>
-      <div style="position:relative"><video hidden playsinline muted controls preload="auto" style="display:block;width:100%;height:auto"></video>
-      <div data-pick hidden style="position:absolute;inset:0;cursor:crosshair"></div><span hidden aria-hidden="true" style="position:absolute;pointer-events:none;box-sizing:border-box;border:3px solid white;box-shadow:0 0 2px #111;color:white;font:bold 11px sans-serif;text-shadow:0 1px 3px black"></span></div>
-      <button class="btn quiet" type="button" data-mark disabled>Spieler markieren</button><button class="btn" type="button" data-analyze disabled>Spieler analysieren</button>
-      <button type="button" class="btn quiet" data-stop hidden>Analyse abbrechen</button><progress hidden style="width:100%"></progress><p role="status" aria-live="polite"></p></section><section class="card" data-tech hidden><div class="stack" data-gaps hidden><h2>Tracking prüfen</h2><label>Unsichere Abschnitte<select data-gap></select></label><button class="btn quiet" type="button" data-jump>Abschnitt ansehen</button></div><h2>Technik ansehen</h2><p>Halte bei der Abwehrbereitschaft oder beim Baggerkontakt an. Prüfe vor der Auswertung, ob der Rahmen bei dir liegt.</p><label>Aktion<select data-skill><option value="ready">Abwehrbereitschaft</option><option value="pass">Baggern</option></select></label><button class="btn quiet" type="button" data-review>Diese Stelle auswerten</button><p data-advice role="status"></p><small>Die Winkel sind Schätzungen aus dem Kamerabild. Ballkontakt und Zielrichtung prüfst du beim Abspielen.</small></section><a href="#cardio/volleyball">Zurück zum Volleyball</a>`;
-    const file = this.querySelector("input"), video = this.querySelector("video");
-    const button = this.querySelector("[data-analyze]"), status = this.querySelector("[role=status]");
-    const mark = this.querySelector("span"), picker = this.querySelector("[data-pick]"), choose = this.querySelector("[data-mark]");
-    const progress = this.querySelector("progress"), stop = this.querySelector("[data-stop]");
-    stop.onclick = () => { this.controller?.abort(); status.textContent = "Analyse abgebrochen."; };
-    const clear = () => { mark.hidden = true; this.target = null; button.disabled = true; };
-    let timeline=null;
-    const tech=this.querySelector("[data-tech]"), advice=this.querySelector("[data-advice]");
-    const gapList = this.querySelector("[data-gap]");
-    this.querySelector("[data-jump]").onclick = () => {
-      if (!timeline || this.busy || !gapList.options.length) return;
+    this.innerHTML = template;
+    const get = selector => this.querySelector(selector);
+    const video = get("video"), file = get("input"), mark = get("[data-box]");
+    const choose = get("[data-mark]"), picker = get("[data-pick]"), run = get("[data-analyze]");
+    const progress = get("progress"), stop = get("[data-stop]"), status = get("[data-status]");
+    const skill = get("[data-skill]"), overlay = get("[data-pose]"), advice = get("[data-advice]");
+    const gapList = get("[data-gap]"), loopButton = get("[data-loop]"), moment = get("[data-moment]");
+    for (const [key, config] of Object.entries(skills)) skill.add(new Option(config.label, key));
+    let result = null, moments = [], target = null, loop = null, reviewed = null;
+    const setLoop = range => {
+      loop = range;
+      loopButton.setAttribute("aria-pressed", String(!!loop));
+      loopButton.textContent = loop ? "Loop beenden" : "Szene loopen";
+    };
+    const clearSelection = () => {
+      target = null;
+      mark.hidden = run.disabled = true;
+    };
+    function reset() {
+      result = reviewed = null;
+      clearSelection();
+      setLoop(null);
       video.pause();
-      video.currentTime = Number(gapList.value) / 4;
-      advice.textContent = "";
+      video.controls = true;
+      video.playbackRate = 1;
+      get("[data-speed]").value = "1";
+      get("[data-setup]").hidden = false;
+      for (const el of [get(".vb-controls"), get("[data-tech]"), get("[data-report]"), overlay,
+        picker, progress, advice]) el.hidden = true;
+      status.textContent = "";
+    }
+    function position() {
+      return (video.currentTime - result.from) * result.rate;
+    }
+    function currentIndex() {
+      return Math.max(0, Math.min(result.count - 1, Math.round(position())));
+    }
+    function replay() {
+      if (!result) return;
+      if (loop && !video.paused && video.currentTime >= loop.end) video.currentTime = loop.begin;
+      const time = video.currentTime;
+      const index = currentIndex();
+      get("[data-time]").textContent = clock(time);
+      if (reviewed !== index || !video.paused) advice.hidden = true;
+      const outside = time < result.from - .001 || time >= result.until;
+      get("[data-review]").disabled = loopButton.disabled = outside;
+      overlay.hidden = outside || !video.paused;
+      if (outside) { mark.hidden = true; return; }
+      const at = Math.max(0, position());
+      const i = Math.min(result.count - 1, Math.floor(at));
+      const a = result.samples[i], b = result.samples[i + 1];
+      const sample = result.samples[index];
+      const blend = b && a.state !== "lost" && b.state !== "lost";
+      const box = blend ? a.box.map((v,k) => v + (b.box[k] - v) * (at - i)) : sample.box;
+      drawBox(mark, box, sample.state);
+      if (!overlay.hidden) drawJoints(overlay, sample.technique, skill.value);
+      const closeup = get("[data-closeup]");
+      closeup.hidden = advice.hidden || !sample.technique || video.seeking || video.readyState < 2;
+      if (!closeup.hidden) drawDetail(closeup, video, overlay, sample.box);
+    }
+    const animate = () => {
+      replay();
+      if (!video.paused && this.isConnected && result) this.raf = requestAnimationFrame(animate);
+    };
+    function jump(index) {
+      setLoop(null);
+      video.pause();
+      video.currentTime = result.time(Math.max(0, Math.min(result.count - 1, index)));
+      replay();
+    }
+    function review(index = currentIndex()) {
+      jump(index);
+      reviewed = index;
+      const report = describe(result.samples, index, skill.value, result.rate);
+      get("[data-values]").innerHTML = `<b>${skills[skill.value].metric} · ${clock(result.time(index))}</b>
+        ${report.sides ? `<div class="vb-pair">${report.sides.map((side, i) => `<div>
+          <small>${i ? "Rechts" : "Links"}</small><strong>${side.value}</strong>
+          <small>${side.trend}</small></div>`).join("")}</div>
+          <small class="muted">Vergleich mit 0,5 Sekunden zuvor</small>` : ""}
+        <p>${report.message}</p>`;
+      advice.hidden = false;
+      replay();
+    }
+    function updateMoments() {
+      const config = skills[skill.value];
+      moments = findMoments(result.samples, skill.value, result.rate);
+      moment.disabled = !moments.length;
+      get("[data-cue]").textContent = config.cue + " · " +
+        (moments.length ? moments.length + (moments.length === 1 ? " Vorschlag" : " Vorschläge") :
+          "Keine passende Szene gefunden. Du kannst jede Stelle selbst prüfen.");
+      advice.hidden = true;
+      replay();
+    }
+    function showResults() {
+      get("[data-setup]").hidden = true;
+      get(".vb-controls").hidden = get("[data-tech]").hidden = get("[data-report]").hidden = false;
+      const { samples, rate, count, tracked, recovered } = result;
+      const aspect = video.videoWidth / video.videoHeight;
+      overlay.width = Math.round(1280 * Math.min(aspect, 1));
+      overlay.height = Math.round(1280 / Math.max(aspect, 1));
+      status.textContent = clock(result.from) + " bis " + clock(result.until) + " · " + rate + " Messpunkte/s";
+      get("[data-percent]").textContent = Math.round(tracked / count * 100) + " %";
+      get("[data-coverage]").textContent = tracked + " von " + count + " Bildern zugeordnet · " + recovered + " Mal wiedergefunden";
+      let arms = 0, raised = 0, legs = 0, bent = 0;
+      for (const { technique } of samples) {
+        if (!technique) continue;
+        if (technique.high.every(Number.isFinite)) {
+          arms++;
+          if (technique.high.some(height => height > 0)) raised++;
+        }
+        const knees = technique.ready.filter(Number.isFinite);
+        if (knees.length) {
+          legs++;
+          if (Math.min(...knees) < 120) bent++;
+        }
+      }
+      get("[data-posture]").textContent = [
+        arms && `Hand über Schulterhöhe in ${raised} von ${arms} messbaren Bildern.`,
+        legs && `Kniewinkel unter 120° in ${bent} von ${legs} messbaren Bildern.`
+      ].filter(Boolean).join(" ");
+      const strip = get("[data-strip]"), ctx = strip.getContext("2d");
+      ctx.fillStyle = "#22865b";
+      ctx.fillRect(0, 0, strip.width, strip.height);
+      const gaps = trackingGaps(samples);
+      gapList.replaceChildren();
+      const options = document.createDocumentFragment();
+      for (const gap of gaps) {
+        const label = clock(result.time(gap.first)) + " – " + clock(result.time(gap.last)) +
+          (gap.lost ? " · verloren" : " · geschätzt");
+        options.append(new Option(label, gap.first));
+        for (let i = gap.first; i <= gap.last; i++) {
+          ctx.fillStyle = samples[i].state === "lost" ? "#d44747" : "#f2b444";
+          ctx.fillRect(i * strip.width / count, 0, Math.max(1, strip.width / count), strip.height);
+        }
+      }
+      gapList.append(options);
+      get("[data-gaps]").hidden = !gaps.length;
+      updateMoments();
+      jump(Math.round((result.start - result.from) * rate));
+    }
+
+    get("[data-prev]").onclick = () => jump(currentIndex() - 1);
+    get("[data-next]").onclick = () => jump(currentIndex() + 1);
+    get("[data-review]").onclick = () => review();
+    get("[data-speed]").onchange = e => { video.playbackRate = Number(e.target.value); };
+    skill.onchange = () => { setLoop(null); updateMoments(); };
+    moment.onclick = () => {
+      review(moments.find(i => i > position() + .5) ?? moments[0]);
+    };
+    loopButton.onclick = async () => {
+      if (loop) { setLoop(null); video.pause(); return; }
+      const begin = Math.max(result.from, video.currentTime - 1);
+      const end = Math.min(result.until, video.currentTime + 1);
+      setLoop({ begin, end });
+      video.currentTime = begin;
+      try { await video.play(); } catch { setLoop(null); }
+    };
+    get("[data-jump]").onclick = () => {
+      jump(Number(gapList.value));
       video.scrollIntoView({ block: "center" });
     };
-    this.querySelector("[data-review]").onclick=()=>{
-      if (!timeline || this.busy) return;
-      video.pause();
-      const i=Math.max(0,Math.min(timeline.length-1,Math.round(video.currentTime*4)));
-      video.currentTime=i/4;
-      const seconds=(i/4%60).toFixed(2).padStart(5,"0").replace(".",",");
-      advice.textContent=Math.floor(i/240)+":"+seconds+" · "+techniqueText(this.querySelector("[data-skill]").value,timeline[i]?.technique);
+    get("[data-reset]").onclick = () => {
+      reset();
+      video.scrollIntoView({ block: "center" });
+      choose.click();
     };
-    this.querySelector("[data-skill]").onchange=()=>{ advice.textContent=""; };
-    const replay=()=>{
-      if (!timeline || this.busy) return;
-      const at=Math.min(timeline.length-1,video.currentTime*4), i=Math.floor(at), a=timeline[i], b=timeline[Math.min(i+1,timeline.length-1)];
-      if (!a || !b) return;
-      const smooth=a.state!=="lost" && b.state!=="lost";
-      drawBox(mark,smooth?a.box.map((v,k)=>v+(b.box[k]-v)*(at-i)):a.box,a.state);
-    };
-    const animate=()=>{ replay(); if (!video.paused && this.isConnected) this.raf=requestAnimationFrame(animate); };
     file.onchange = () => {
-      timeline=null; tech.hidden=true; advice.textContent=""; this.release(); progress.hidden = true;
-      clear(); picker.hidden = true; choose.disabled = true; status.textContent = "";
-      if (!file.files[0]) { video.removeAttribute("src"); video.load(); video.hidden = true; return; }
-      this.url = URL.createObjectURL(file.files[0]); video.src = this.url; video.hidden = false;
+      this.release();
+      reset();
+      choose.disabled = true;
+      get(".vb-player").hidden = !file.files[0];
+      if (!file.files[0]) { video.removeAttribute("src"); video.load(); return; }
+      this.url = URL.createObjectURL(file.files[0]);
+      video.src = this.url;
     };
-    video.onerror = () => { clear(); status.textContent = "Dieses Video lässt sich hier nicht lesen. Versuche einen MP4-Clip."; };
-    video.onplay=()=>{ if (!timeline && !this.busy) clear(); cancelAnimationFrame(this.raf); animate(); };
-    video.onseeking=()=>{ if (!this.busy && !timeline) clear(); else replay(); };
-    video.onseeked=video.ontimeupdate=replay;
+    video.onerror = () => {
+      this.controller?.abort();
+      reset();
+      choose.disabled = true;
+      status.textContent = "Dieses Video lässt sich hier nicht lesen. Versuche einen MP4-Clip.";
+    };
+    video.onplay = () => {
+      if (!result) clearSelection();
+      cancelAnimationFrame(this.raf);
+      animate();
+    };
+    video.onended = () => {
+      if (!loop) return;
+      video.currentTime = loop.begin;
+      video.play().catch(() => setLoop(null));
+    };
+    video.onseeking = () => {
+      if (!this.busy && !result) clearSelection();
+      if (loop && (video.currentTime < loop.begin - .01 || video.currentTime > loop.end + .1)) setLoop(null);
+      replay();
+    };
+    video.onpause = () => {
+      if (result && !video.ended && !video.seeking && video.currentTime >= result.from && video.currentTime < result.until)
+        video.currentTime = result.time(currentIndex());
+      replay();
+    };
+    video.onseeked = video.ontimeupdate = replay;
     video.onloadeddata = () => { choose.disabled = false; };
     choose.onclick = () => {
-      timeline=null; tech.hidden=true; advice.textContent=""; clear(); video.pause(); picker.hidden = false; video.controls = false;
+      clearSelection();
+      video.pause();
+      picker.hidden = false;
+      video.controls = false;
       status.textContent = "Tippe im Bild auf den Oberkörper.";
     };
     picker.onclick = event => {
-      picker.hidden = true; video.controls = true;
+      picker.hidden = true;
+      video.controls = true;
       if (this.busy || video.readyState < 2) return;
-      event.preventDefault(); video.pause();
+      event.preventDefault();
+      video.pause();
       const bounds = video.getBoundingClientRect();
       const x = (event.clientX - bounds.left) / bounds.width, y = (event.clientY - bounds.top) / bounds.height;
-      this.target = { x, y };
-      drawBox(mark,[Math.max(0,x-.035),Math.max(0,y-.07),Math.min(1,x+.035),Math.min(1,y+.14)],"pose");
-      mark.hidden = false; button.disabled = false; status.textContent = "Spieler markiert.";
+      target = { x, y };
+      drawBox(mark, [Math.max(0,x-.035), Math.max(0,y-.07), Math.min(1,x+.035), Math.min(1,y+.14)], "pose");
+      run.disabled = false;
+      status.textContent = "Spieler markiert.";
     };
-    button.onclick = async () => {
-      if (!this.target || this.busy) return;
-      this.busy = true; choose.disabled = button.disabled = file.disabled = true; video.pause(); video.controls = false;
-      const controller = new AbortController(); this.controller = controller;
+    stop.onclick = () => {
+      this.controller?.abort();
+      status.textContent = "Analyse abgebrochen.";
+    };
+    run.onclick = async () => {
+      if (!target || this.busy) return;
+      this.busy = file.disabled = get("[data-setup]").hidden = true;
+      video.pause();
+      video.controls = stop.hidden = progress.hidden = false;
+      progress.removeAttribute("value");
+      const controller = new AbortController();
+      this.controller = controller;
       const start = video.currentTime;
-      stop.hidden = false; progress.hidden = false; progress.value = 0; progress.max = 1;
+      const detail = get("[data-range]").value === "detail";
+      let detector;
       try {
         status.textContent = "Bewegungsmodell wird geladen …";
         const { FilesetResolver, PoseLandmarker } = await import(base + "/vision_bundle.mjs");
         const files = await FilesetResolver.forVisionTasks(base + "/wasm");
         if (controller.signal.aborted) return;
-        const detector = await PoseLandmarker.createFromOptions(files, {
+        detector = await PoseLandmarker.createFromOptions(files, {
           baseOptions: { modelAssetPath: model }, runningMode: "IMAGE", numPoses: 12
         });
-        try {
-          const samples = Math.ceil(video.duration * 4);
-          if (!Number.isSafeInteger(samples) || samples < 1) throw Error("Wähle ein Video mit lesbarer Dauer.");
-          const aspect = video.videoWidth / video.videoHeight;
-          const canvas = document.createElement("canvas");
-          canvas.width = 256; canvas.height = Math.min(512,Math.max(1,Math.round(256/aspect)));
-          const ctx = canvas.getContext("2d",{willReadFrequently:true});
-          let frame;
-          function candidates() {
-            const poses=detector.detect(video).landmarks.map(torso).filter(Boolean);
-            ctx.drawImage(video,0,0,canvas.width,canvas.height);
-            frame=ctx.getImageData(0,0,canvas.width,canvas.height);
-            for(const p of poses) p.colors=appearance(p,frame);
-            return poses;
-          }
-          if (controller.signal.aborted) return;
-          const anchor=nearest(candidates(),this.target,aspect);
-          if(!anchor) throw Error("Spieler nicht eindeutig erkannt. Wähle eine klarere Szene und markiere den Oberkörper erneut.");
-          const seedFrame=frame, boxes=new Array(samples);
-          let tracked=0, arms=0, above=0, knees=0, bent=0, processed=0, recovered=0;
-          progress.max=samples;
-          // Walk both ways from the user-selected frame; process each timestamp only once.
-          const split=Math.min(samples,Math.ceil(start*4));
-          for(const direction of [1,-1]) {
-            let last=anchor, pending=null, box=bodyBox(anchor,aspect), prior=seedFrame, missed=0;
-            for(let i=direction===1 ? split : split-1; i>=0 && i<samples; i+=direction) {
-              await seek(video,i/4,controller.signal);
-              const people=candidates();
-              let target=last && nearest(people,last,aspect);
-              if(target && colorGap(target.colors,anchor.colors)>.18) target=null;
-              if(!target) {
-                const match=findAgain(people,anchor.colors);
-                if(match && pending && nearest([match],pending,aspect)) { target=match; recovered++; }
-                pending=match;
-              }
-              last=target;
-              missed=target?0:missed+1;
-              const moved=!target && missed<=8 && followPatch(prior,frame,box);
-              box=target?bodyBox(target,aspect):(moved||box);
-              const state=target?"pose":moved?"patch":"lost";
-              boxes[i]={box,state,technique:target?techniqueMeasures(target.points,aspect):null}; prior=frame;
-              drawBox(mark,box,state);
-              if(target) {
-                pending=null; tracked++;
-                const knee=bentKnee(target.points,aspect);
-                if(knee!==null) { knees++; if(knee) bent++; }
-                const raised=raisedHands(target.points);
-                if(raised!==null) { arms++; if(raised) above++; }
-
-              }
-              progress.value=++processed;
-              if(processed===1 || !(processed%4)) status.textContent=(target ? "Spieler verfolgt" : "Suche Spieler erneut")+
-                " · "+Math.floor(100*processed/samples)+" % des Videos geprüft";
-            }
-          }
-          timeline=boxes;
-          const gaps = trackingGaps(boxes);
-          gapList.replaceChildren();
-          const options = document.createDocumentFragment();
-          for (const gap of gaps) {
-            const label = sampleTime(gap.first) + " – " + sampleTime(gap.last) +
-              (gap.lost ? " · Spieler verloren" : " · Position geschätzt");
-            options.append(new Option(label, gap.first));
-          }
-          gapList.append(options);
-          this.querySelector("[data-gaps]").hidden = !gaps.length;
-          tech.hidden=false; video.currentTime=0;
-          status.textContent=`Zum Ansehen auf Play tippen. Grün: erkannt. Gestrichelt: geschätzt oder letzte Position. Gesamtes Video geprüft. Spieler in ${tracked} von ${samples} Bildern zugeordnet (4 Stichproben pro Sekunde), ${recovered}-mal wiedergefunden. `+
-            (arms ? `Hand über Schulterhöhe: ${above} von ${arms} auswertbaren Bildern. ` : "Keine auswertbaren Handpositionen. ")+
-            (knees ? `Sichtbarer Kniewinkel unter 120°: ${bent} von ${knees} Bildern (Schätzung aus Kameraperspektive).` : "");
-        } finally { detector.close(); }
+        if (controller.signal.aborted) return;
+        const data = await scan(video, detector, target, detail, controller.signal, (sample, done, count) => {
+          drawBox(mark, sample.box, sample.state);
+          progress.max = count;
+          progress.value = done;
+          if (done === 1 || done % 4 === 0)
+            status.textContent = (sample.state === "pose" ? "Spieler verfolgt" : "Suche Spieler erneut") +
+              " · " + Math.floor(100 * done / count) + " % geprüft";
+        });
+        if (controller.signal.aborted) return;
+        result = data;
+        showResults();
       } catch (e) {
-        if (!controller.signal.aborted) status.textContent = /^(Spieler |Wähle |Videobild )/.test(e.message) ? e.message : "Analyse konnte nicht geladen oder ausgeführt werden. Prüfe die Internetverbindung und öffne das Video erneut.";
+        result = null;
+        if (!controller.signal.aborted) status.textContent = /^(Spieler |Wähle |Videobild )/.test(e.message) ?
+          e.message : "Analyse fehlgeschlagen. Prüfe die Internetverbindung und versuche es erneut.";
       } finally {
+        detector?.close();
         if (this.isConnected && this.controller === controller) {
-          stop.hidden = true; if (controller.signal.aborted) progress.hidden = true;
-          this.busy = false; choose.disabled = file.disabled = false; video.controls = true; clear(); replay();
+          stop.hidden = progress.hidden = video.controls = true;
+          this.busy = file.disabled = false;
+          choose.disabled = !!video.error;
+          clearSelection();
+          if (!result) {
+            get("[data-setup]").hidden = false;
+            if (!video.error) video.currentTime = start;
+          } else replay();
         }
       }
     };
   }
-  release() { cancelAnimationFrame(this.raf); this.controller?.abort(); if (this.url) URL.revokeObjectURL(this.url); this.url = null; }
+  release() {
+    cancelAnimationFrame(this.raf);
+    this.controller?.abort();
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = null;
+  }
   disconnectedCallback() { this.release(); }
 }
 customElements.define("volleyball-video", VolleyballVideo);

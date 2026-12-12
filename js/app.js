@@ -1,4 +1,4 @@
-import "./volleyball-video.js?v=hallentraining-2";
+import "./volleyball-video.js?v=court1";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
@@ -197,8 +197,25 @@ function volleyballFields(enabled) {
   return `<fieldset data-phases ${enabled ? "" : "disabled hidden"}><legend>Spielzeit aufschlüsseln (optional)</legend>
     <label>Aufwärmen in Minuten<input type="number" name="warmup" min="0" max="1440" step="1" inputmode="numeric"></label>
     <label>Einschlagen in Minuten<input type="number" name="hitting" min="0" max="1440" step="1" inputmode="numeric"></label>
-    <small>Trage beide Zeiten ein, auch wenn eine davon 0 war.</small></fieldset>`;
+    <small>Trage beide Zeiten ein, auch wenn eine davon 0 war.</small><output data-play></output></fieldset>`;
 }
+function endField() {
+  return `<details><summary>Training nachtragen</summary>
+    <label class="field">Trainingsende<input type="datetime-local" name="finished"></label>
+    <small class="muted">Leer lassen, wenn du gerade fertig bist.</small></details>`;
+}
+
+function updateDuration(form) {
+  const { activity, minutes, warmup, hitting } = form.elements;
+  const output = form.querySelector("[data-play]");
+  for (const button of form.querySelectorAll("[data-minutes]"))
+    button.setAttribute("aria-pressed", String(Number(button.dataset.minutes) === minutes.valueAsNumber));
+  output.textContent = "";
+  if (activity.value !== "Volleyball" || !minutes.value || !warmup.value || !hitting.value) return;
+  const play = minutes.valueAsNumber - warmup.valueAsNumber - hitting.valueAsNumber;
+  output.textContent = play < 0 ? "Die Phasen sind länger als die Einheit." : play + " Min. freies Spiel";
+}
+
 function cardioForm() {
   const volleyball = parts()[1] === "volleyball";
   if (volleyball) {
@@ -211,8 +228,9 @@ function cardioForm() {
       <form id="cardioForm" class="card stack"><h2>Training eintragen</h2>
       <input type="hidden" name="activity" value="Volleyball">
       <label>Trainingsdauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
-      <div class="row">${durations.map(n => `<button type="button" class="btn quiet" data-act="vbDuration" data-minutes="${n}">${n} Min.${n === last ? " · wie zuletzt" : ""}</button>`).join("")}</div>
+      <div class="row">${durations.map(n => `<button type="button" class="btn quiet" data-act="vbDuration" aria-pressed="false" data-minutes="${n}">${n} Min.${n === last ? " · wie zuletzt" : ""}</button>`).join("")}</div>
       <details><summary>Aufwärmen und Einschlagen eintragen</summary>${volleyballFields(true)}</details>
+      ${endField()}
       <button class="btn" type="submit">Einheit speichern</button></form>
       ${volleyballMonth({ started_at: new Date() })}
       ${history.length ? `<section class="card stack"><h2>Letzte Einheiten</h2>${history.slice(0, 3).map(w => `<a class="vb-session" href="#analyse/${w.id}"><span>${L.fmtD(w.started_at)}</span><b>${cardioData(w).minutes} Min. ›</b></a>`).join("")}</section>` : ""}
@@ -223,6 +241,7 @@ function cardioForm() {
     <label>Dauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
     <label>Strecke in km (optional)<input type="number" name="km" min="0.01" max="9999" step="0.01" inputmode="decimal"></label>
     ${volleyballFields(false)}
+    ${endField()}
     <button class="btn primary" type="submit">Einheit speichern</button><a href="#training">Zurück zum Training</a></form>`;
 }
 function volleyballMonth(w) {
@@ -250,6 +269,33 @@ function cardioSummary(w, data) {
     <a class="btn" href="#training">Zum Training</a>`;
 }
 
+function weekOverview() {
+  const today = new Date();
+  const monday = L.weekKey(today);
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(monday + "T12:00:00");
+    date.setDate(date.getDate() + index);
+    return { date, workouts: [] };
+  });
+  let minutes = 0;
+  for (const w of S.workouts) {
+    if (!w.ended_at || L.weekKey(w.started_at) !== monday) continue;
+    const index = (new Date(w.started_at).getDay() + 6) % 7;
+    days[index].workouts.push(w);
+    minutes += Math.max(0, Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000));
+  }
+  const last = [...days].reverse().find(day => day.workouts.length);
+  return `<section class="card training-week">
+    <div class="spread"><b>${L.fmtD(days[0].date)} – ${L.fmtD(days[6].date)}</b><span class="small muted">${minutes} Min. gesamt</span></div>
+    <div class="day-strip">${days.map(({date, workouts}, index) => `<button data-act="weekDay" data-day="${index}"
+      ${workouts.length ? "" : "disabled"} aria-pressed="${last?.date === date}"
+      aria-label="${L.fmtDT(date)}, ${nTrain(workouts.length)}" ${date.toDateString() === today.toDateString() ? 'aria-current="date"' : ""}>
+      <small>${["Mo","Di","Mi","Do","Fr","Sa","So"][index]}</small><b>${date.getDate()}</b></button>`).join("")}</div>
+    ${days.map((day, index) => day.workouts.length ? `<div data-day-log="${index}" ${day === last ? "" : "hidden"}>
+      ${day.workouts.map(w => `<a class="vb-session" href="#analyse/${w.id}"><b>${esc(cardioData(w)?.activity ?? w.title)}</b><span>Auswertung ›</span></a>`).join("")}</div>` : "").join("")}
+  </section>`;
+}
+
 function startView() {
   const routines = []; const seen = new Set();
   for (const w of [...S.workouts].reverse()) {
@@ -273,6 +319,12 @@ function startView() {
                            : `<button class="lside" data-act="copyPlan" data-id="${p.id}" aria-label="${esc(p.name)} übernehmen"><i class="ph ph-copy"></i></button>`}
     </div>`;
   return `<div class="top"><div><h1>Training</h1><p class="muted small">Diese Woche ${st.thisWeek} von ${S.profile?.weekly_goal ?? 3}${st.streak ? `, ${st.streak} ${st.streak === 1 ? "Woche" : "Wochen"} in Folge` : ""}</p></div><span class="mark">BWAU.</span></div>
+    ${weekOverview()}
+    <div class="training-actions">
+      <a href="#cardio/volleyball"><i class="ph ph-volleyball" aria-hidden="true"></i>Volleyball</a>
+      <a href="#volleyballvideo"><i class="ph ph-video-camera" aria-hidden="true"></i>Videoanalyse</a>
+      <a href="#cardio"><i class="ph ph-heartbeat" aria-hidden="true"></i>Cardio</a>
+    </div>
     ${next ? `<section class="hero">
         <span class="hero-k">Als Nächstes</span>
         <h2>${esc(next.w.title)}</h2>
@@ -283,8 +335,6 @@ function startView() {
         <span class="hero-k">Los geht's</span><h2>Erstes Training</h2>
         <p>Starte leer und füg Übungen hinzu, oder importiere deine Daten im Profil.</p>
         <button class="btn hero-b" data-act="startEmpty"><i class="ph ph-play"></i>Training starten</button></section>`}
-    <a class="btn quiet" href="#cardio/volleyball"><i class="ph ph-volleyball"></i>Volleyball · Training &amp; Video</a>
-    <a class="btn quiet" href="#cardio"><i class="ph ph-heartbeat"></i>Cardio eintragen</a>
     ${rest.length ? `<section class="list"><h2>Weitere Trainings</h2>${rest.map(({ w, ex }) => `<div class="lrow"><button class="lmain" data-act="repeat" data-id="${w.id}">
         <span><b>${esc(w.title)}</b><span class="small muted">${ex.length} Übungen, ${ago(w.started_at)}</span></span><i class="ph ph-caret-right"></i></button></div>`).join("")}</section>` : ""}
     ${next ? `<button class="link" data-act="startEmpty" style="align-self:flex-start"><i class="ph ph-plus"></i> Leeres Training starten</button>` : ""}
@@ -1282,7 +1332,15 @@ document.addEventListener("click", async ev => {
   const a = b.dataset.act, i = +b.dataset.i, j = +b.dataset.j;
   if (b.tagName === "BUTTON" && b.type !== "submit") ev.preventDefault();
   switch (a) {
-    case "vbDuration": b.form.elements.minutes.value = b.dataset.minutes; return;
+    case "weekDay": {
+      const week = b.closest(".training-week");
+      for (const day of week.querySelectorAll("[data-day]")) day.setAttribute("aria-pressed", String(day === b));
+      for (const log of week.querySelectorAll("[data-day-log]")) log.hidden = log.dataset.dayLog !== b.dataset.day;
+      return;
+    }
+    case "vbDuration":
+      b.form.elements.minutes.value = b.dataset.minutes;
+      return updateDuration(b.form);
     case "exportHealth": {
       const id = Number(b.dataset.id);
       const payload = healthPayload(S.workouts.find(w => w.id === id));
@@ -1417,6 +1475,7 @@ document.addEventListener("click", async ev => {
 
 document.addEventListener("input", ev => {
   const t = ev.target;
+  if (t.form?.id === "cardioForm") return updateDuration(t.form);
   if (t.dataset.ef && S.editWo) { const r = S.editWo.groups[+t.dataset.g]?.rows[+t.dataset.k]; if (r) r[t.dataset.ef] = t.value; return }
   if (t.dataset.f && active) { const row = active.items[+t.dataset.i]?.rows[+t.dataset.j]; if (row) { row[t.dataset.f] = t.value; if (t.dataset.f === "w") row.manual = true; saveActive() } }
 });
@@ -1450,8 +1509,9 @@ document.addEventListener("submit", async ev => {
   const f = ev.target;
   if (f.id === "cardioForm") {
     if (f.querySelector('button[type="submit"]').disabled || !f.reportValidity()) return;
-    const { activity, minutes, km } = f.elements;
-    const end = Date.now();
+    const { activity, minutes, km, finished } = f.elements;
+    const end = finished.value ? new Date(finished.value).getTime() : Date.now();
+    if (!Number.isFinite(end) || end > Date.now()) return toast("Prüfe das Trainingsende. Es darf nicht in der Zukunft liegen.");
     const { warmup, hitting } = f.elements;
     let phases = [];
     if (activity.value === "Volleyball" && (warmup.value || hitting.value)) {
@@ -1462,13 +1522,17 @@ document.addEventListener("submit", async ev => {
     }
     const title = ["Cardio", activity.value, ...phases, ...(km?.value && activity.value !== "Volleyball" ? [km.valueAsNumber.toLocaleString("de-DE", { useGrouping: false }) + " km"] : [])].join(" · ");
     f.querySelector('button[type="submit"]').disabled = true;
-    return guard(async () => {
+    try {
       const w = await api.addCardio({ title, started_at: new Date(end - minutes.valueAsNumber * 60000).toISOString(), ended_at: new Date(end).toISOString() });
       S.workouts.push(w);
       S.workouts.sort((a,b) => a.started_at.localeCompare(b.started_at));
       S.feed = null;
       location.hash = "analyse/" + w.id;
-    });
+    } catch (error) {
+      f.querySelector('button[type="submit"]').disabled = false;
+      toast(error.message || "Speichern fehlgeschlagen.");
+    }
+    return;
   }
   if (f.id === "loginForm") return submitLogin();
   if (f.id === "planForm") return savePlan();
