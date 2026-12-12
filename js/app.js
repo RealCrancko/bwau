@@ -1,4 +1,4 @@
-import "./volleyball-video.js?v=technik-1";
+import "./volleyball-video.js?v=hallentraining-2";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
@@ -201,11 +201,23 @@ function volleyballFields(enabled) {
 }
 function cardioForm() {
   const volleyball = parts()[1] === "volleyball";
-  if (volleyball) return `<h1>Volleyball im Verein</h1><a class="btn quiet" href="#volleyballvideo">Spieler im Video analysieren</a><form id="cardioForm" class="card">
-    <input type="hidden" name="activity" value="Volleyball">
-    <label>Trainingsdauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
-    ${volleyballFields(true)}
-    <button class="btn primary" type="submit">Vereinstraining speichern</button><a href="#training">Zurück zum Training</a></form>`;
+  if (volleyball) {
+    const history = S.workouts.filter(w => cardioData(w)?.activity === "Volleyball")
+      .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const last = history.length ? cardioData(history[0]).minutes : null;
+    const durations = [...new Set([last, 90, 120].filter(n => Number.isInteger(n) && n > 0 && n <= 1440))];
+    return `<h1>Volleyball</h1>
+      <a class="vb-video-link" href="#volleyballvideo"><i class="ph ph-video-camera" aria-hidden="true"></i><span><b>Videoanalyse</b><small>Spieler verfolgen und Technik prüfen</small></span><i class="ph ph-caret-right" aria-hidden="true"></i></a>
+      <form id="cardioForm" class="card stack"><h2>Training eintragen</h2>
+      <input type="hidden" name="activity" value="Volleyball">
+      <label>Trainingsdauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
+      <div class="row">${durations.map(n => `<button type="button" class="btn quiet" data-act="vbDuration" data-minutes="${n}">${n} Min.${n === last ? " · wie zuletzt" : ""}</button>`).join("")}</div>
+      <details><summary>Aufwärmen und Einschlagen eintragen</summary>${volleyballFields(true)}</details>
+      <button class="btn" type="submit">Einheit speichern</button></form>
+      ${volleyballMonth({ started_at: new Date() })}
+      ${history.length ? `<section class="card stack"><h2>Letzte Einheiten</h2>${history.slice(0, 3).map(w => `<a class="vb-session" href="#analyse/${w.id}"><span>${L.fmtD(w.started_at)}</span><b>${cardioData(w).minutes} Min. ›</b></a>`).join("")}</section>` : ""}
+      <a href="#training">Zurück zum Training</a>`;
+  }
   return `<h1>Cardio eintragen</h1><a class="link" href="#volleyballvideo">Volleyball-Videoanalyse</a><form id="cardioForm" class="card">
     <label>Sportart<select name="activity" id="cardioActivity">${cardioActivities.map(a => `<option>${a}</option>`).join("")}</select></label>
     <label>Dauer in Minuten<input type="number" name="minutes" min="1" max="1440" step="1" inputmode="numeric" required></label>
@@ -271,7 +283,7 @@ function startView() {
         <span class="hero-k">Los geht's</span><h2>Erstes Training</h2>
         <p>Starte leer und füg Übungen hinzu, oder importiere deine Daten im Profil.</p>
         <button class="btn hero-b" data-act="startEmpty"><i class="ph ph-play"></i>Training starten</button></section>`}
-    <a class="btn quiet" href="#cardio/volleyball"><i class="ph ph-volleyball"></i>Volleyball eintragen</a>
+    <a class="btn quiet" href="#cardio/volleyball"><i class="ph ph-volleyball"></i>Volleyball · Training &amp; Video</a>
     <a class="btn quiet" href="#cardio"><i class="ph ph-heartbeat"></i>Cardio eintragen</a>
     ${rest.length ? `<section class="list"><h2>Weitere Trainings</h2>${rest.map(({ w, ex }) => `<div class="lrow"><button class="lmain" data-act="repeat" data-id="${w.id}">
         <span><b>${esc(w.title)}</b><span class="small muted">${ex.length} Übungen, ${ago(w.started_at)}</span></span><i class="ph ph-caret-right"></i></button></div>`).join("")}</section>` : ""}
@@ -1270,6 +1282,7 @@ document.addEventListener("click", async ev => {
   const a = b.dataset.act, i = +b.dataset.i, j = +b.dataset.j;
   if (b.tagName === "BUTTON" && b.type !== "submit") ev.preventDefault();
   switch (a) {
+    case "vbDuration": b.form.elements.minutes.value = b.dataset.minutes; return;
     case "exportHealth": {
       const id = Number(b.dataset.id);
       const payload = healthPayload(S.workouts.find(w => w.id === id));
@@ -1436,7 +1449,7 @@ document.addEventListener("submit", async ev => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === "cardioForm") {
-    if (f.querySelector("button").disabled || !f.reportValidity()) return;
+    if (f.querySelector('button[type="submit"]').disabled || !f.reportValidity()) return;
     const { activity, minutes, km } = f.elements;
     const end = Date.now();
     const { warmup, hitting } = f.elements;
@@ -1448,7 +1461,7 @@ document.addEventListener("submit", async ev => {
       phases = [`Aufwärmen ${warmup.valueAsNumber} Min., Einschlagen ${hitting.valueAsNumber} Min.`];
     }
     const title = ["Cardio", activity.value, ...phases, ...(km?.value && activity.value !== "Volleyball" ? [km.valueAsNumber.toLocaleString("de-DE", { useGrouping: false }) + " km"] : [])].join(" · ");
-    f.querySelector("button").disabled = true;
+    f.querySelector('button[type="submit"]').disabled = true;
     return guard(async () => {
       const w = await api.addCardio({ title, started_at: new Date(end - minutes.valueAsNumber * 60000).toISOString(), ended_at: new Date(end).toISOString() });
       S.workouts.push(w);

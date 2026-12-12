@@ -163,6 +163,26 @@ function techniqueText(mode, sample) {
     Math.min(...range)<150?"Mindestens ein Arm wirkt angewinkelt. Wenn das der Baggerkontakt ist, prüfe, ob du deine Unterarme vorher zu einer ruhigen Fläche zusammenführen kannst." :
     "Beide Arme wirken weitgehend gestreckt. Achte beim Abspielen darauf, ob deine Unterarme beim Kontakt zusammenbleiben und die Fläche zum Zuspielziel zeigt.");
 }
+function trackingGaps(samples) {
+  const ranges = [];
+  let current = null;
+  samples.forEach(({ state }, index) => {
+    if (state === "pose") { current = null; return; }
+    if (!current) {
+      current = { first: index, last: index, lost: false };
+      ranges.push(current);
+    }
+    current.last = index;
+    if (state === "lost") current.lost = true;
+  });
+  return ranges;
+}
+
+function sampleTime(index) {
+  const seconds = (index % 240 / 4).toFixed(2).padStart(5, "0").replace(".", ",");
+  return Math.floor(index / 240) + ":" + seconds;
+}
+
 class VolleyballVideo extends HTMLElement {
   connectedCallback() {
     this.innerHTML = `<h1>Volleyball-Videoanalyse</h1><section class="card">
@@ -171,7 +191,7 @@ class VolleyballVideo extends HTMLElement {
       <div style="position:relative"><video hidden playsinline muted controls preload="auto" style="display:block;width:100%;height:auto"></video>
       <div data-pick hidden style="position:absolute;inset:0;cursor:crosshair"></div><span hidden aria-hidden="true" style="position:absolute;pointer-events:none;box-sizing:border-box;border:3px solid white;box-shadow:0 0 2px #111;color:white;font:bold 11px sans-serif;text-shadow:0 1px 3px black"></span></div>
       <button class="btn quiet" type="button" data-mark disabled>Spieler markieren</button><button class="btn" type="button" data-analyze disabled>Spieler analysieren</button>
-      <button type="button" class="btn quiet" data-stop hidden>Analyse abbrechen</button><progress hidden style="width:100%"></progress><p role="status" aria-live="polite"></p></section><section class="card" data-tech hidden><h2>Technik ansehen</h2><p>Halte bei der Abwehrbereitschaft oder beim Baggerkontakt an. Prüfe vor der Auswertung, ob der Rahmen bei dir liegt.</p><label>Aktion<select data-skill><option value="ready">Abwehrbereitschaft</option><option value="pass">Baggern</option></select></label><button class="btn quiet" type="button" data-review>Diese Stelle auswerten</button><p data-advice role="status"></p><small>Die Winkel sind Schätzungen aus dem Kamerabild. Ballkontakt und Zielrichtung prüfst du beim Abspielen.</small></section><a href="#cardio/volleyball">Zurück zum Volleyball</a>`;
+      <button type="button" class="btn quiet" data-stop hidden>Analyse abbrechen</button><progress hidden style="width:100%"></progress><p role="status" aria-live="polite"></p></section><section class="card" data-tech hidden><div class="stack" data-gaps hidden><h2>Tracking prüfen</h2><label>Unsichere Abschnitte<select data-gap></select></label><button class="btn quiet" type="button" data-jump>Abschnitt ansehen</button></div><h2>Technik ansehen</h2><p>Halte bei der Abwehrbereitschaft oder beim Baggerkontakt an. Prüfe vor der Auswertung, ob der Rahmen bei dir liegt.</p><label>Aktion<select data-skill><option value="ready">Abwehrbereitschaft</option><option value="pass">Baggern</option></select></label><button class="btn quiet" type="button" data-review>Diese Stelle auswerten</button><p data-advice role="status"></p><small>Die Winkel sind Schätzungen aus dem Kamerabild. Ballkontakt und Zielrichtung prüfst du beim Abspielen.</small></section><a href="#cardio/volleyball">Zurück zum Volleyball</a>`;
     const file = this.querySelector("input"), video = this.querySelector("video");
     const button = this.querySelector("[data-analyze]"), status = this.querySelector("[role=status]");
     const mark = this.querySelector("span"), picker = this.querySelector("[data-pick]"), choose = this.querySelector("[data-mark]");
@@ -180,6 +200,14 @@ class VolleyballVideo extends HTMLElement {
     const clear = () => { mark.hidden = true; this.target = null; button.disabled = true; };
     let timeline=null;
     const tech=this.querySelector("[data-tech]"), advice=this.querySelector("[data-advice]");
+    const gapList = this.querySelector("[data-gap]");
+    this.querySelector("[data-jump]").onclick = () => {
+      if (!timeline || this.busy || !gapList.options.length) return;
+      video.pause();
+      video.currentTime = Number(gapList.value) / 4;
+      advice.textContent = "";
+      video.scrollIntoView({ block: "center" });
+    };
     this.querySelector("[data-review]").onclick=()=>{
       if (!timeline || this.busy) return;
       video.pause();
@@ -291,7 +319,18 @@ class VolleyballVideo extends HTMLElement {
                 " · "+Math.floor(100*processed/samples)+" % des Videos geprüft";
             }
           }
-          timeline=boxes; tech.hidden=false; video.currentTime=0;
+          timeline=boxes;
+          const gaps = trackingGaps(boxes);
+          gapList.replaceChildren();
+          const options = document.createDocumentFragment();
+          for (const gap of gaps) {
+            const label = sampleTime(gap.first) + " – " + sampleTime(gap.last) +
+              (gap.lost ? " · Spieler verloren" : " · Position geschätzt");
+            options.append(new Option(label, gap.first));
+          }
+          gapList.append(options);
+          this.querySelector("[data-gaps]").hidden = !gaps.length;
+          tech.hidden=false; video.currentTime=0;
           status.textContent=`Zum Ansehen auf Play tippen. Grün: erkannt. Gestrichelt: geschätzt oder letzte Position. Gesamtes Video geprüft. Spieler in ${tracked} von ${samples} Bildern zugeordnet (4 Stichproben pro Sekunde), ${recovered}-mal wiedergefunden. `+
             (arms ? `Hand über Schulterhöhe: ${above} von ${arms} auswertbaren Bildern. ` : "Keine auswertbaren Handpositionen. ")+
             (knees ? `Sichtbarer Kniewinkel unter 120°: ${bent} von ${knees} Bildern (Schätzung aus Kameraperspektive).` : "");

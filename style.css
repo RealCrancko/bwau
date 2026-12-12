@@ -281,3 +281,13 @@ button.card{border:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .analysis-next{border-left:3px solid var(--accent);padding-left:.75rem}
 .analysis-notes{margin:0;padding-left:1.2rem}
 .analysis-card h3,.analysis-notes li{overflow-wrap:anywhere}
+
+.vb-video-link,.vb-session{display:flex;align-items:center;gap:14px;text-decoration:none}
+.vb-video-link{border-radius:var(--r-card);padding:20px;background:var(--accent-soft);color:var(--ink)}
+.vb-video-link span{flex:1}.vb-video-link b,.vb-video-link small{display:block}
+.vb-video-link i{font-size:1.55rem;color:var(--accent)}
+.vb-session{min-height:44px;justify-content:space-between;border-top:1px solid var(--line)}
+volleyball-video{display:grid;gap:14px;min-width:0}
+[data-gaps] select{max-width:100%;width:100%}
+
+volleyball-video [hidden]{display:none!important}
