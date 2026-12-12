@@ -112,14 +112,36 @@ export function describe(samples, index, mode, rate) {
   return { sides, message: guidance(mode, m) };
 }
 
-export function drawJoints(canvas, measurement, mode) {
+const bones = [[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],
+  [23,25],[25,27],[24,26],[26,28]];
+
+export function drawJoints(canvas, measurement, mode, next = null, fraction = 0) {
   const ctx = canvas.getContext("2d");
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
   if (!measurement) return;
+  const joint = id => {
+    const a = measurement.joints[id], b = next?.joints[id];
+    if (!a || !b) return a;
+    return { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction };
+  };
+  ctx.lineCap = "round";
+  for (const [start, end] of bones) {
+    const a = joint(start), b = joint(end);
+    if (!a || !b) continue;
+    ctx.beginPath();
+    ctx.lineTo(a.x * width, a.y * height);
+    ctx.lineTo(b.x * width, b.y * height);
+    ctx.strokeStyle = "#0b111bc0";
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
   skills[mode].chains.forEach((ids, side) => {
     if (measurement[mode][side] === null) return;
-    const points = ids.map(id => measurement.joints[id]);
+    const points = ids.map(joint);
     ctx.beginPath();
     for (const point of points) ctx.lineTo(point.x * width, point.y * height);
     ctx.lineJoin = "round";
@@ -136,4 +158,40 @@ export function drawJoints(canvas, measurement, mode) {
       ctx.fill();
     }
   });
+}
+
+const drills = {
+  ready: ["beide Knie fast gestreckt", "Starte aus lockerer Kniebeugung und reagiere auf das Handzeichen eines Partners mit einem Schritt zur Seite.", "Vergleiche bei fünf Zuspielen, ob du ohne zusätzliches Absenken zum Ball starten kannst."],
+  pass: ["mindestens ein Ellenbogen unter 150°", "Lass dir fünf Bälle ruhig zuwerfen. Bilde die Unterarmfläche vor dem Kontakt und halte sie kurz ruhig.", "Spiele fünf Annahmen zum gleichen Ziel und beobachte die Neigung der Unterarme."],
+  set: ["mindestens eine Hand nahe oder unter Schulterhöhe", "Prüfe bei fünf hohen Zuspielen, ob du die Hände früh vor der Stirn bereit hast.", "Prüfe bei fünf Zuspielen, ob sich beide Arme gleichmäßig zum Ziel strecken."],
+  hit: ["der höher geführte Arm unter 150°", "Filme drei lockere Angriffe von der Seite. Vergleiche den höchsten Punkt deiner Schlaghand mit dem Kontaktzeitpunkt.", "Prüfe von der Seite, ob du den Ball leicht vor deiner Schulter erreichst."]
+};
+
+export function techniqueReport(samples, confirmed) {
+  const summaries = [];
+  for (const mode of Object.keys(skills)) {
+    const entries = [...confirmed].filter(([, value]) => value === mode);
+    if (!entries.length) continue;
+    const checks = [];
+    for (const [index] of entries) {
+      const m = samples[index]?.technique;
+      if (!m) continue;
+      const angles = m[mode];
+      if (mode === "hit") {
+        if (!m.high.every(Number.isFinite)) continue;
+        const side = m.high[0] > m.high[1] ? 0 : 1;
+        if (m.high[side] <= .5 || m.high[1-side] > .5 || angles[side] === null) continue;
+        checks.push(angles[side] < 150);
+      } else if (angles.every(Number.isFinite)) {
+        if (mode === "ready") checks.push(Math.min(...angles) >= 155);
+        if (mode === "pass") checks.push(Math.min(...angles) < 150);
+        if (mode === "set") checks.push(Math.min(...m.high) <= .25);
+      }
+    }
+    const count = checks.filter(Boolean).length;
+    const [observation, focus, practice] = drills[mode];
+    summaries.push({ mode, total: entries.length, measured: checks.length, count, observation,
+      drill: checks.length ? (count * 2 >= checks.length ? focus : practice) : null });
+  }
+  return summaries;
 }

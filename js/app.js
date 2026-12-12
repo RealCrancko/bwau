@@ -1,4 +1,4 @@
-import "./volleyball-video.js?v=court1";
+import "./volleyball-video.js?v=rally1";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
@@ -680,6 +680,58 @@ async function savePlan() {
 }
 
 // ---------- Fortschritt ----------
+function muscleBreakdown(days) {
+  const cutoff = new Date();
+  cutoff.setHours(0,0,0,0);
+  cutoff.setDate(cutoff.getDate() - days + 1);
+  const now = Date.now();
+  const ids = new Set(S.workouts.filter(w => w.ended_at && Date.parse(w.started_at) >= +cutoff &&
+    Date.parse(w.started_at) <= now).map(w => w.id));
+  const groups = new Map();
+  let unknown = 0;
+  for (const set of S.sets) {
+    if (!ids.has(set.workout_id)) continue;
+    const muscles = musclesFor(set.exercise);
+    if (!muscles) { unknown++; continue; }
+    for (const muscle of muscles.primary) {
+      if (!groups.has(muscle)) groups.set(muscle, { count: 0, exercises: new Map() });
+      const row = groups.get(muscle);
+      row.count++;
+      row.exercises.set(set.exercise, (row.exercises.get(set.exercise) || 0) + 1);
+    }
+  }
+  const sorted = [...groups].sort((a,b) => b[1].count - a[1].count);
+  return sorted.map(([name, row]) => `<details class="muscle-row">
+    <summary>${esc(name)} <b>${nSets(row.count)}</b>
+      <span aria-hidden="true" style="--volume:${100 * row.count / sorted[0][1].count}%"></span>
+    </summary>
+    ${[...row.exercises].map(([ex,count]) => `<a class="vb-session" href="${exLink(S.me,ex)}">${esc(ex)} <b>${count} ›</b></a>`).join("")}
+    </details>`).join("") +
+    (unknown ? `<p class="small muted">Ohne Muskelzuordnung · ${nSets(unknown)}</p>` : "") +
+    (!sorted.length ? "<p>Keine zugeordneten Sätze in diesem Zeitraum.</p>" : "");
+}
+
+function strengthFocus(exercises) {
+  const labels = { arms: "Arme", grip: "Griffkraft", otherMuscle: "andere Muskeln" };
+  for (const exercise of exercises) {
+    const sessions = exercise.sessions.slice(-4);
+    for (const [reason, label] of Object.entries(labels)) {
+      const limited = session => session.sets.some(set => set.feedback?.reason === reason);
+      const count = sessions.filter(limited).length;
+      if (count < 2 || !limited(sessions.at(-1))) continue;
+      return `<section class="card analysis-next"><h2>Dein Trainingsfokus</h2>
+        <p>Bei <b>${esc(exercise.name)}</b> hast du in ${count} der letzten ${sessions.length} Einheiten „${label}“ als Limit markiert.</p>
+        <p>Probiere die Übung beim nächsten Mal früher im Training. Vergleiche bei gleichem Gewicht, was dich im letzten Satz begrenzt.</p>
+        <a class="link" href="${exLink(S.me,exercise.name)}">Verlauf ansehen</a></section>`;
+    }
+  }
+  const focus = exercises.find(e => e.adv.kind === "stall") || exercises.find(e => e.adv.kind === "up");
+  if (!focus) return "";
+  return `<section class="card analysis-next"><h2>Dein Trainingsfokus</h2>
+    <a href="${exLink(S.me,focus.name)}"><b>${esc(focus.name)}</b></a>
+    <p>${esc(focus.adv.note || `Nächster Versuch mit ${L.fmtW(focus.adv.w)} kg. ${focus.adv.goal}`)}</p></section>`;
+}
+
 function progressView() {
   const h = L.historyByExercise(S.sets, woMap(), active?.workoutId);
   const list = [...h.values()];
@@ -694,8 +746,16 @@ function progressView() {
   const shown = recent.filter(e => S.progTab === "*" || e.last.title === S.progTab).sort((a, b) => order[a.adv.kind] - order[b.adv.kind] || b.last.d - a.last.d);
   const t = { up: 0, hold: 0, stall: 0, down: 0 }; shown.forEach(e => t[e.adv.kind]++);
   return `<h1>Fortschritt</h1>
+    <details class="card muscle-overview">
+      <summary>Muskelübersicht</summary>
+      <label class="field">Alle abgeschlossenen Trainings<select id="muscleDays">
+        <option value="7">Letzte 7 Tage</option><option value="28">Letzte 28 Tage</option></select></label>
+      <p class="small muted">Sätze je Hauptmuskel. Eine Übung kann mehrere Muskeln zählen. Tippe auf einen Muskel für die Übungen.</p>
+      <div id="muscleRows">${muscleBreakdown(7)}</div>
+    </details>
     <div class="tally">${[["up", "Steigern"], ["hold", "Halten"], ["stall", "Stagniert"], ["down", "Runter"]].map(([k, l]) => `<div class="t-${k}"><b class="num">${t[k]}</b><span>${l}</span></div>`).join("")}</div>
     <div class="pills" role="group" aria-label="Training wählen">${[...titles, "*"].map(x => `<button class="pill" data-act="progTab" data-v="${esc(x)}" aria-pressed="${S.progTab === x}">${x === "*" ? "Alle" : esc(x)}</button>`).join("")}</div>
+    ${strengthFocus(shown)}
     <div class="stack">${shown.map(progressCard).join("")}</div>
     ${old.length ? `<details><summary>Länger als 45 Tage nicht gemacht (${old.length})</summary><div class="stack" style="margin-top:8px">${old.sort((a, b) => b.last.d - a.last.d).map(progressCard).join("")}</div></details>` : ""}
     <p class="small muted">Steigern, wenn dein bester Satz das obere Ende des Bereichs erreicht. Runter nach zweimal unter dem unteren Ende. Stagniert nach 4 Einheiten ohne neue Bestleistung beim selben Gewicht.</p>`;
@@ -1508,6 +1568,10 @@ document.addEventListener("input", ev => {
 });
 
 document.addEventListener("change", ev => {
+  if (ev.target.id === "muscleDays") {
+    $("#muscleRows").innerHTML = muscleBreakdown(Number(ev.target.value));
+    return;
+  }
   if (ev.target.id !== "cardioActivity") return;
   const distance = ev.target.form.elements.km;
   distance.disabled = ev.target.value === "Volleyball";

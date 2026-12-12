@@ -1,4 +1,5 @@
-import { measure, describe, findMoments, drawJoints, skills } from "./volleyball-technique.js?v=court1";
+import { measure, describe, findMoments, drawJoints, skills, techniqueReport } from "./volleyball-technique.js?v=rally1";
+import { ballCandidates, ballPath } from "./volleyball-ball.js?v=rally1";
 
 const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
 const model = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
@@ -194,13 +195,24 @@ async function scan(video, detector, target, detail, signal, report) {
   if (!anchor) throw Error("Spieler nicht eindeutig erkannt. Wähle eine klarere Szene und markiere den Oberkörper erneut.");
   const samples = new Array(count);
   const split = Math.min(count, Math.ceil((start - from) * rate));
+  const regions = detail ? new Array(count) : null;
+  const bridge = [];
   let tracked = 0, processed = 0, recovered = 0;
   for (const direction of [1, -1]) {
+    // Bridge the split so the two passes also cover the marked moment.
+    let older = direction < 0 ? bridge[1] : null;
+    let previous = direction < 0 ? bridge[0] : null;
     let last = anchor, before = null, pending = null, missed = 0;
     let box = bodyBox(anchor, aspect), prior = seed.frame;
     for (let i = direction === 1 ? split : split - 1; i >= 0 && i < count; i += direction) {
       await seek(video, window.time(i), signal);
       const { people, frame } = detect();
+      if (detail) {
+        if (direction > 0 && bridge.length < 2) bridge.push(frame);
+        if (older && previous) regions[i - direction] = ballCandidates(older, previous, frame);
+        older = previous;
+        previous = frame;
+      }
       let player = last && followPlayer(people, last, before, anchor, aspect);
       if (!player) {
         const match = findAgain(people, anchor.colors);
@@ -222,7 +234,8 @@ async function scan(video, detector, target, detail, signal, report) {
       report(samples[i], ++processed, count);
     }
   }
-  return { ...window, samples, tracked, recovered, start };
+  const path = detail ? ballPath(regions, canvas.width, canvas.height) : null;
+  return { ...window, samples, tracked, recovered, start, path };
 }
 
 function drawDetail(canvas, video, overlay, box) {
@@ -237,6 +250,30 @@ function drawDetail(canvas, video, overlay, box) {
   ctx.drawImage(video, x, y, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
   const sx = overlay.width / width, sy = overlay.height / height;
   ctx.drawImage(overlay, x * sx, y * sy, cropWidth * sx, cropHeight * sy, 0, 0, canvas.width, canvas.height);
+}
+
+function drawBall(canvas, path, index) {
+  const point = path?.[index];
+  if (!point) return;
+  const { width, height } = canvas, ctx = canvas.getContext("2d");
+  let first = index;
+  while (first > 0 && index - first < 6 && path[first - 1]) first--;
+  ctx.beginPath();
+  for (let i = first; i <= index; i++) ctx.lineTo(path[i].x * width, path[i].y * height);
+  ctx.strokeStyle = "#0d1d35";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = "#c0fa63";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(point.x * width, point.y * height, 18, 0, 2 * Math.PI);
+  ctx.strokeStyle = "#0d1d35";
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.strokeStyle = "#c0fa63";
+  ctx.lineWidth = 4;
+  ctx.stroke();
 }
 
 const template = `
@@ -261,7 +298,7 @@ const template = `
     <div class="stack" data-setup>
       <label class="field">Analyseumfang<select data-range>
         <option value="full">Ganzes Video · 4 Bilder/s</option>
-        <option value="detail">Detail · ±4 Sekunden · 12 Bilder/s</option>
+        <option value="detail">Detail mit Ballspur · ±4 s · 12 Bilder/s</option>
       </select></label>
       <button class="btn quiet" type="button" data-mark disabled>Spieler markieren</button>
       <button class="btn" type="button" data-analyze disabled>Analyse starten</button>
@@ -269,19 +306,34 @@ const template = `
     <button class="btn quiet" type="button" data-stop hidden>Analyse abbrechen</button>
     <progress hidden></progress><p data-status class="small" role="status"></p>
     <div data-tech class="stack" hidden>
+      <div class="row vb-toggles">
+        <label><input type="checkbox" data-bones checked> Skelett</label>
+        <label data-ball-label hidden><input type="checkbox" data-ball checked> Ballspur · Beta</label>
+      </div>
+      <p class="small muted" data-flight></p>
+      <button class="btn quiet" type="button" data-next-flight hidden>Nächste Ballspur</button>
       <label class="field">Technik<select data-skill></select></label>
       <div class="vb-pair"><button type="button" class="btn ghost" data-moment>Nächste Szene</button>
         <button type="button" class="btn quiet" data-loop aria-pressed="false">Szene loopen</button></div>
       <p class="muted small" data-cue></p>
+      <div class="stack" data-highlights hidden>
+        <label class="field">Highlights im Video<select data-clips></select></label>
+        <button class="btn ghost" type="button" data-play-clip>Szene in Zeitlupe abspielen</button>
+      </div>
       <button class="btn" type="button" data-review>Diese Stelle auswerten</button>
       <div class="stack" data-advice hidden>
         <canvas data-closeup aria-label="Vergrößerter Bildausschnitt mit gemessenen Gelenken"></canvas>
         <div class="stack vb-result" data-values role="status"></div>
+        <button class="btn ghost" type="button" data-confirm></button>
       </div>
       <p class="small muted">Prüfe, ob der Rahmen bei dir liegt. Die Winkel sind Schätzungen aus der Kameraperspektive. Ballkontakt und Bewegungsart musst du selbst bestätigen.</p>
     </div>
   </section>
   <section data-report class="card" hidden>
+    <h2>Dein Technikbericht</h2>
+    <div class="stack" data-coach aria-live="polite"></div>
+    <button class="btn ghost" type="button" data-export-report hidden>Bericht speichern (.txt)</button>
+    <small class="muted">Nur für diese Analyse. Jede bestätigte Stelle zählt einmal. Die Richtwerte sind Orientierungshilfen für das Kamerabild.</small>
     <h2>Spielerverfolgung</h2>
     <div class="vb-quality"><strong data-percent></strong><p data-coverage></p></div>
     <p data-posture class="small"></p>
@@ -304,8 +356,14 @@ class VolleyballVideo extends HTMLElement {
     const skill = get("[data-skill]"), overlay = get("[data-pose]"), advice = get("[data-advice]");
     const gapList = get("[data-gap]"), loopButton = get("[data-loop]"), moment = get("[data-moment]");
     for (const [key, config] of Object.entries(skills)) skill.add(new Option(config.label, key));
+    const confirmed = new Map();
+    let flights = [];
+    const clips = get("[data-clips]"), confirm = get("[data-confirm]");
+    const bones = get("[data-bones]"), ball = get("[data-ball]");
+    let stopAt = null;
     let result = null, moments = [], target = null, loop = null, reviewed = null;
     const setLoop = range => {
+      stopAt = null;
       loop = range;
       loopButton.setAttribute("aria-pressed", String(!!loop));
       loopButton.textContent = loop ? "Loop beenden" : "Szene loopen";
@@ -315,6 +373,7 @@ class VolleyballVideo extends HTMLElement {
       mark.hidden = run.disabled = true;
     };
     function reset() {
+      confirmed.clear();
       result = reviewed = null;
       clearSelection();
       setLoop(null);
@@ -335,6 +394,10 @@ class VolleyballVideo extends HTMLElement {
     }
     function replay() {
       if (!result) return;
+      if (stopAt !== null && !video.paused && video.currentTime >= stopAt) {
+        stopAt = null;
+        video.pause();
+      }
       if (loop && !video.paused && video.currentTime >= loop.end) video.currentTime = loop.begin;
       const time = video.currentTime;
       const index = currentIndex();
@@ -342,7 +405,7 @@ class VolleyballVideo extends HTMLElement {
       if (reviewed !== index || !video.paused) advice.hidden = true;
       const outside = time < result.from - .001 || time >= result.until;
       get("[data-review]").disabled = loopButton.disabled = outside;
-      overlay.hidden = outside || !video.paused;
+      overlay.hidden = outside || (!bones.checked && !(ball.checked && result.path));
       if (outside) { mark.hidden = true; return; }
       const at = Math.max(0, position());
       const i = Math.min(result.count - 1, Math.floor(at));
@@ -351,7 +414,13 @@ class VolleyballVideo extends HTMLElement {
       const blend = b && a.state !== "lost" && b.state !== "lost";
       const box = blend ? a.box.map((v,k) => v + (b.box[k] - v) * (at - i)) : sample.box;
       drawBox(mark, box, sample.state);
-      if (!overlay.hidden) drawJoints(overlay, sample.technique, skill.value);
+      if (!overlay.hidden) {
+        const smooth = !video.paused && a.technique && b?.technique;
+        const pose = smooth ? a.technique : sample.technique;
+        drawJoints(overlay, bones.checked ? pose : null, skill.value,
+          smooth ? b.technique : null, at - i);
+        if (ball.checked) drawBall(overlay, result.path, index);
+      } else overlay.getContext("2d").clearRect(0, 0, overlay.width, overlay.height);
       const closeup = get("[data-closeup]");
       closeup.hidden = advice.hidden || !sample.technique || video.seeking || video.readyState < 2;
       if (!closeup.hidden) drawDetail(closeup, video, overlay, sample.box);
@@ -366,9 +435,49 @@ class VolleyballVideo extends HTMLElement {
       video.currentTime = result.time(Math.max(0, Math.min(result.count - 1, index)));
       replay();
     }
+    bones.onchange = ball.onchange = replay;
+    function coach() {
+      const summaries = techniqueReport(result.samples, confirmed);
+      get("[data-export-report]").hidden = !confirmed.size;
+      get("[data-coach]").innerHTML = summaries.length ? summaries.map(row =>
+        `<article class="vb-result stack"><b>${skills[row.mode].label} · ${row.measured} von ${row.total} Stellen messbar</b>
+          ${row.drill ? `<p>In ${row.count} von ${row.measured} Messungen: ${row.observation}.</p>
+          <p><b>Nächstes Training</b> · ${row.drill}</p>` : "<p>Wähle eine Aufnahme, in der beide Seiten sichtbar sind.</p>"}
+        </article>`).join("") : "<p>Werte eine Stelle aus und bestätige die Aktion, um hier deine Übungen zu sehen.</p>";
+    }
+    get("[data-export-report]").onclick = () => {
+      const lines = ["BWAU · Volleyball", "Videobereich " + clock(result.from) + " – " + clock(result.until),
+        "Bestätigte Stellen · geschätzte 2D-Winkel aus dem Kamerabild", "", get("[data-coach]").innerText, ""];
+      for (const [index, mode] of [...confirmed].sort((a,b) => a[0] - b[0])) {
+        const report = describe(result.samples, index, mode, result.rate);
+        const values = report.sides?.map(side => side.value).join(" / ") || "–";
+        lines.push(clock(result.time(index)) + " · " + skills[mode].label,
+          skills[mode].metric + " links / rechts · " + values, report.message, "");
+      }
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }));
+      link.href = url;
+      link.download = "BWAU-Technikbericht.txt";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
+    function confirmLabel() {
+      confirm.textContent = confirmed.has(reviewed) ? "Aus Bericht entfernen" :
+        skills[skill.value].label + " für Bericht bestätigen";
+      confirm.disabled = !confirmed.has(reviewed) &&
+        !result.samples[reviewed]?.technique?.[skill.value].some(Number.isFinite);
+    }
+    confirm.onclick = () => {
+      if (reviewed === null || !result) return;
+      if (confirmed.has(reviewed)) confirmed.delete(reviewed);
+      else confirmed.set(reviewed, skill.value);
+      confirmLabel();
+      coach();
+    };
     function review(index = currentIndex()) {
       jump(index);
       reviewed = index;
+      confirmLabel();
       const report = describe(result.samples, index, skill.value, result.rate);
       get("[data-values]").innerHTML = `<b>${skills[skill.value].metric} · ${clock(result.time(index))}</b>
         ${report.sides ? `<div class="vb-pair">${report.sides.map((side, i) => `<div>
@@ -383,6 +492,10 @@ class VolleyballVideo extends HTMLElement {
       const config = skills[skill.value];
       moments = findMoments(result.samples, skill.value, result.rate);
       moment.disabled = !moments.length;
+      get("[data-highlights]").hidden = !moments.length;
+      clips.replaceChildren();
+      for (const index of moments)
+        clips.add(new Option(clock(result.time(index)) + " · " + config.cue, index));
       get("[data-cue]").textContent = config.cue + " · " +
         (moments.length ? moments.length + (moments.length === 1 ? " Vorschlag" : " Vorschläge") :
           "Keine passende Szene gefunden. Du kannst jede Stelle selbst prüfen.");
@@ -433,17 +546,45 @@ class VolleyballVideo extends HTMLElement {
       }
       gapList.append(options);
       get("[data-gaps]").hidden = !gaps.length;
+      get("[data-ball-label]").hidden = !result.path;
+      flights = [];
+      result.path?.forEach((point, i, path) => {
+        if (point && !path[i-1]) flights.push(i);
+      });
+      get("[data-next-flight]").hidden = !flights.length;
+      const detections = result.path?.filter(Boolean).length;
+      get("[data-flight]").textContent = !result.path ? "Für die Ballspur wähle den Detailmodus." :
+        detections ? "Grüner Kreis in " + detections + " Bildern · mögliche Ballposition, ohne Kontaktwertung." :
+        "Keine eindeutige Ballspur in diesem Abschnitt.";
+      coach();
       updateMoments();
       jump(Math.round((result.start - result.from) * rate));
     }
 
+    get("[data-next-flight]").onclick = () => {
+      ball.checked = true;
+      jump(flights.find(i => i > position() + .5) ?? flights[0]);
+      video.scrollIntoView({ block: "center" });
+    };
+    clips.onchange = () => review(Number(clips.value));
+    get("[data-play-clip]").onclick = async () => {
+      const index = Number(clips.value);
+      jump(index - result.rate);
+      stopAt = Math.min(result.until, result.time(index) + 1);
+      get("[data-speed]").value = ".5";
+      video.playbackRate = .5;
+      video.scrollIntoView({ block: "center" });
+      try { await video.play(); } catch { stopAt = null; }
+    };
     get("[data-prev]").onclick = () => jump(currentIndex() - 1);
     get("[data-next]").onclick = () => jump(currentIndex() + 1);
     get("[data-review]").onclick = () => review();
     get("[data-speed]").onchange = e => { video.playbackRate = Number(e.target.value); };
     skill.onchange = () => { setLoop(null); updateMoments(); };
     moment.onclick = () => {
-      review(moments.find(i => i > position() + .5) ?? moments[0]);
+      const index = moments.find(i => i > position() + .5) ?? moments[0];
+      clips.value = String(index);
+      review(index);
     };
     loopButton.onclick = async () => {
       if (loop) { setLoop(null); video.pause(); return; }
@@ -483,6 +624,7 @@ class VolleyballVideo extends HTMLElement {
       animate();
     };
     video.onended = () => {
+      stopAt = null;
       if (!loop) return;
       video.currentTime = loop.begin;
       video.play().catch(() => setLoop(null));
@@ -493,6 +635,7 @@ class VolleyballVideo extends HTMLElement {
       replay();
     };
     video.onpause = () => {
+      if (!video.seeking) stopAt = null;
       if (result && !video.ended && !video.seeking && video.currentTime >= result.from && video.currentTime < result.until)
         video.currentTime = result.time(currentIndex());
       replay();
