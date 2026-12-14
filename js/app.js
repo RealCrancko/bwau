@@ -2,7 +2,7 @@ import "./volleyball-video.js?v=rally1";
 import { createApi, DEMO } from "./api.js?v=cardio-1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
-import * as L from "./logic.js?v=set-feedback-1";
+import * as L from "./logic.js?v=recovery1";
 
 import { nativeTimer, iPhoneWeb, shortcutURL, nativePause } from "./iphone-timer.js";
 
@@ -281,6 +281,53 @@ function cardioSummary(w, data) {
     <a class="btn" href="#training">Zum Training</a>`;
 }
 
+const breakKey = () => "bwau.breaks." + S.me;
+function breaks() {
+  const saved = store.get(breakKey());
+  return Array.isArray(saved) ? saved : [];
+}
+function paused() {
+  return breaks().some(p => !p.end);
+}
+function weeklyStats(dates, goal, uid = S.me) {
+  return L.streak(dates, goal, new Date(), uid === S.me ? breaks() : []);
+}
+function saveBreaks(rows) {
+  try {
+    localStorage.setItem(breakKey(), JSON.stringify(rows));
+  } catch {
+    return toast("Pause konnte auf diesem Gerät nicht gespeichert werden.");
+  }
+  S.pendingStart = null;
+  render();
+}
+function breakPanel() {
+  const rows = breaks();
+  const current = rows.find(p => !p.end);
+  const today = L.dayKey(new Date());
+  const format = key => new Date(key + "T12:00:00").toLocaleDateString("de-DE");
+  const info = `<p class="small muted">Wochen mit Pause schützen deine Serie. Erreichst du dein Ziel trotzdem, zählt die Woche mit. Privat auf diesem Gerät gespeichert.</p>`;
+  if (current) return `<section class="card recovery on-break">
+    <h2><i class="ph ph-moon-stars"></i> Krankenpause</h2>
+    <p>Seit ${format(current.start)} · Gute Besserung!</p>${info}
+    <button class="btn" data-act="endBreak">Pause heute beenden</button>
+    <small>Heute bleibt für die Serie geschützt.</small>
+    <button class="link" data-act="undoBreak">Pause rückgängig machen</button>
+  </section>`;
+  const last = rows.at(-1);
+  return `<details class="card recovery">
+    <summary>Krankenpause${L.protectedWeek(new Date(), rows) ? " · Woche geschützt" : ""}</summary>
+    <form id="breakForm" class="stack">
+      ${info}
+      <label class="field">Erster Pausentag<input type="date" name="from" required max="${today}" value="${today}"></label>
+      <label class="field">Letzter Pausentag · für laufende Pause leer lassen<input type="date" name="until" max="${today}"></label>
+      <button class="btn" type="submit">Pause eintragen</button>
+    </form>
+    ${last ? `<div class="spread small"><span>Zuletzt · ${format(last.start)} – ${format(last.end)}</span>
+      <button class="link" data-act="undoBreak">Letzte Pause entfernen</button></div>` : ""}
+  </details>`;
+}
+
 function weekOverview() {
   const today = new Date();
   const monday = L.weekKey(today);
@@ -309,6 +356,13 @@ function weekOverview() {
 }
 
 function startView() {
+  if (paused()) {
+    const stats = weeklyStats(S.workouts.filter(w => w.ended_at).map(w => w.started_at), S.profile?.weekly_goal ?? 3);
+    return `<div class="top"><h1>Training</h1>${streakBadge(stats.streak)}</div>
+      ${breakPanel()}${weekOverview()}
+      <a class="btn quiet" href="#volleyballvideo">Volleyball-Videoanalyse</a>
+      <a class="link" href="#cardio">Einheit nachtragen</a>`;
+  }
   const routines = []; const seen = new Set();
   for (const w of [...S.workouts].reverse()) {
     if (seen.has(w.title) || !w.ended_at) continue; seen.add(w.title);
@@ -321,7 +375,7 @@ function startView() {
   const pool = recent.length > 1 ? recent : routines;
   const next = pool.length ? pool.reduce((a, b) => new Date(a.w.started_at) <= new Date(b.w.started_at) ? a : b) : null;
   const rest = routines.filter(r => r !== next);
-  const st = L.streak(S.workouts.filter(w => w.ended_at).map(w => w.started_at), S.profile?.weekly_goal ?? 3);
+  const st = weeklyStats(S.workouts.filter(w => w.ended_at).map(w => w.started_at), S.profile?.weekly_goal ?? 3);
   const mine = S.plans.filter(p => p.user_id === S.me), others = S.plans.filter(p => p.user_id !== S.me);
   const planRow = p => `<div class="lrow">
       <button class="lmain" data-act="startPlan" data-id="${p.id}" ${p.items.length ? "" : "disabled"}>
@@ -335,6 +389,7 @@ function startView() {
       <p class="muted small">${st.thisWeek >= goal ? "Wochenziel erreicht" : "Einheiten diese Woche"}${st.streak ? ` · ${st.streak} ${st.streak === 1 ? "Woche" : "Wochen"} in Folge` : ""}</p></div>
       <div class="goal-ring" role="img" aria-label="${st.thisWeek} von ${goal} Einheiten" style="--filled:${Math.min(100, st.thisWeek / goal * 100)}%"><b>${st.thisWeek}<small>/${goal}</small></b></div></div>
     ${weekOverview()}
+    ${breakPanel()}
     <div class="training-actions">
       <a href="#cardio/volleyball"><i class="ph ph-volleyball" aria-hidden="true"></i>Volleyball</a>
       <a href="#volleyballvideo"><i class="ph ph-video-camera" aria-hidden="true"></i>Videoanalyse</a>
@@ -367,7 +422,9 @@ function makeItems(list, daySets) {
   });
 }
 // Vor dem Start nach der Tagesform fragen: guter Tag 3 Sätze, schlechter Tag 2 Sätze pro Übung
-function startWorkout(title, list) { S.pendingStart = { title, list }; render(); scrollTo(0, 0) }
+function startWorkout(title, list) {
+  if (paused()) return toast("Beende zuerst deine Krankenpause unter Training.");
+  S.pendingStart = { title, list }; render(); scrollTo(0, 0) }
 function dayPickView() {
   const p = S.pendingStart;
   return `${backLink("training")}
@@ -379,6 +436,7 @@ function dayPickView() {
     <p class="small muted">Gewichtsempfehlungen bleiben gleich, nur die Satzzahl ändert sich. Du kannst im Training jederzeit Sätze hinzufügen.</p>`;
 }
 async function beginWorkout(daySets) {
+  if (paused()) { S.pendingStart = null; return render() }
   const { title, list } = S.pendingStart;
   await guard(async () => {
     const wo = await api.startWorkout(title);
@@ -755,7 +813,7 @@ function progressView() {
     </details>
     <div class="tally">${[["up", "Steigern"], ["hold", "Halten"], ["stall", "Stagniert"], ["down", "Runter"]].map(([k, l]) => `<div class="t-${k}"><b class="num">${t[k]}</b><span>${l}</span></div>`).join("")}</div>
     <div class="pills" role="group" aria-label="Training wählen">${[...titles, "*"].map(x => `<button class="pill" data-act="progTab" data-v="${esc(x)}" aria-pressed="${S.progTab === x}">${x === "*" ? "Alle" : esc(x)}</button>`).join("")}</div>
-    ${strengthFocus(shown)}
+    ${paused() ? "" : strengthFocus(shown)}
     <div class="stack">${shown.map(progressCard).join("")}</div>
     ${old.length ? `<details><summary>Länger als 45 Tage nicht gemacht (${old.length})</summary><div class="stack" style="margin-top:8px">${old.sort((a, b) => b.last.d - a.last.d).map(progressCard).join("")}</div></details>` : ""}
     <p class="small muted">Steigern, wenn dein bester Satz das obere Ende des Bereichs erreicht. Runter nach zweimal unter dem unteren Ende. Stagniert nach 4 Einheiten ohne neue Bestleistung beim selben Gewicht.</p>`;
@@ -871,8 +929,9 @@ function profileView() {
   const p = S.profile || {};
   const n = S.workouts.filter(w => w.ended_at).length;
   return `<div class="top"><div><h1>${esc(p.name)}</h1><p class="muted">${nTrain(n)}, ${nSets(S.sets.length)}${isAdmin() ? " <span class=\"chip\">Admin</span>" : ""}</p></div><span class="av me" style="width:48px;height:48px;font-size:1.4rem">${initials(p.name)}</span></div>
-    ${(() => { const st = L.streak(S.workouts.filter(w => w.ended_at).map(w => w.started_at), p.weekly_goal ?? 3); return `<div class="card"><div class="spread"><h3>Diese Woche</h3>${streakBadge(st.streak)}</div>${pips(st.thisWeek, p.weekly_goal ?? 3)}</div>` })()}
+    ${(() => { const st = weeklyStats(S.workouts.filter(w => w.ended_at).map(w => w.started_at), p.weekly_goal ?? 3); return `<div class="card"><div class="spread"><h3>Diese Woche</h3>${streakBadge(st.streak)}</div>${pips(st.thisWeek, p.weekly_goal ?? 3)}</div>` })()}
     ${DEMO ? '<p class="demo">Demo-Modus: Noch keine Datenbank verbunden. Daten bleiben nur in diesem Browser, Freunde sehen sie nicht.</p>' : ""}
+    ${breakPanel()}
     <section class="card"><h2>Darstellung</h2>
       <div class="theme-switch" role="group" aria-label="Farbschema auf diesem Gerät">
         ${[["auto","System","devices"],["light","Hell","sun"],["dark","Dunkel","moon"]].map(([key,label,icon]) =>
@@ -1008,7 +1067,7 @@ function personView(uid) {
   const d = dataFor(uid);
   if (!d) return `${backLink("feed")}<p class="muted">Lädt …</p>`;
   const done = d.workouts.filter(w => w.ended_at);
-  const st = L.streak(done.map(w => w.started_at), p?.weekly_goal ?? 3);
+  const st = weeklyStats(done.map(w => w.started_at), p?.weekly_goal ?? 3, uid);
   const h = L.historyByExercise(d.sets, new Map(d.workouts.map(w => [w.id, w])));
   const lifts = [...h.values()].sort((a, b) => b.sessions.length - a.sessions.length).slice(0, 8)
     .map(e => ({ name: e.name, e1: Math.max(...e.sessions.map(s => s.e1)) }));
@@ -1182,7 +1241,7 @@ function weekStrip() {
   if (!S.weeks) return "";
   const by = new Map();
   S.weeks.forEach(w => { (by.get(w.user_id) ?? by.set(w.user_id, []).get(w.user_id)).push(w.started_at) });
-  const rows = S.profiles.map(p => ({ p, goal: p.weekly_goal ?? 3, ...L.streak(by.get(p.id) ?? [], p.weekly_goal ?? 3) }))
+  const rows = S.profiles.map(p => ({ p, goal: p.weekly_goal ?? 3, ...weeklyStats(by.get(p.id) ?? [], p.weekly_goal ?? 3, p.id) }))
     .sort((a, b) => b.thisWeek / b.goal - a.thisWeek / a.goal || b.streak - a.streak);
   if (!rows.length) return "";
   return `<section class="week"><h2>Diese Woche</h2><div class="weekstrip">${rows.map(x => {
@@ -1287,15 +1346,19 @@ function summaryView(id) {
 function calendarCard() {
   const weeks = 16, days = new Set(S.workouts.filter(w => w.ended_at).map(w => new Date(w.started_at).toDateString()));
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - (weeks - 1) * 7);
+  const pauses = breaks();
   let count = 0, cells = "";
   for (let wk = 0; wk < weeks; wk++) for (let d = 0; d < 7; d++) {
     const day = new Date(start); day.setDate(start.getDate() + wk * 7 + d);
     const on = days.has(day.toDateString()), future = day > new Date();
     if (on) count++;
-    cells += `<i class="${on ? "on" : ""}${future ? " fut" : ""}" style="grid-column:${wk + 1};grid-row:${d + 1}" title="${day.toLocaleDateString("de-DE")}"></i>`;
+    const key = L.dayKey(day);
+    const recovery = !future && pauses.some(p => p.start <= key && (!p.end || key <= p.end));
+    cells += `<i class="${recovery ? "recovery-day " : ""}${on ? "on" : ""}${future ? " fut" : ""}" style="grid-column:${wk + 1};grid-row:${d + 1}" title="${day.toLocaleDateString("de-DE")}${recovery ? " · Krankenpause" : ""}"></i>`;
   }
   return `<div class="card"><div class="spread"><h2>Trainingskalender</h2><span class="small muted num">${count} in ${weeks} Wochen</span></div>
     <div class="cal" role="img" aria-label="${count} Trainings in den letzten ${weeks} Wochen">${cells}</div>
+    ${cells.includes("recovery-day") ? '<small class="muted">Umrandete Tage · Krankenpause</small>' : ""}
     <div class="spread small muted"><span>${L.fmtD(start)}</span><span>heute</span></div></div>`;
 }
 
@@ -1413,6 +1476,13 @@ document.addEventListener("click", async ev => {
   const a = b.dataset.act, i = +b.dataset.i, j = +b.dataset.j;
   if (b.tagName === "BUTTON" && b.type !== "submit") ev.preventDefault();
   switch (a) {
+    case "endBreak": {
+      const today = L.dayKey(new Date());
+      return saveBreaks(breaks().map(p => p.end ? p : { ...p, end: today }));
+    }
+    case "undoBreak":
+      if (window.confirm("Letzte Krankenpause entfernen und Serie neu berechnen?")) saveBreaks(breaks().slice(0, -1));
+      return;
     case "theme":
       preference = b.dataset.theme;
       store.set("bwau.theme", preference);
@@ -1598,6 +1668,17 @@ document.addEventListener("change", async ev => {
 document.addEventListener("submit", async ev => {
   ev.preventDefault();
   const f = ev.target;
+  if (f.id === "breakForm") {
+    const rows = breaks();
+    const start = f.elements.from.value;
+    const end = f.elements.until.value || null;
+    const today = L.dayKey(new Date());
+    if (!start || start > today || (end && (end > today || end < start))) return toast("Prüfe Anfang und Ende der Pause.");
+    if (!end && active) return toast("Beende zuerst dein laufendes Training oder trage ein Enddatum ein.");
+    if (rows.some(p => (!end || p.start <= end) && (!p.end || p.end >= start)))
+      return toast("Der Zeitraum überschneidet sich mit einer gespeicherten Pause.");
+    return saveBreaks([...rows, { start, end }]);
+  }
   if (f.id === "cardioForm") {
     if (f.querySelector('button[type="submit"]').disabled || !f.reportValidity()) return;
     const { activity, minutes, km, finished } = f.elements;
@@ -1659,6 +1740,12 @@ document.addEventListener("submit", async ev => {
   }
 });
 
+addEventListener("storage", event => {
+  if (S.me && event.key === breakKey() && !active && !S.editPlan && route() === "training") {
+    S.pendingStart = null;
+    render();
+  }
+});
 addEventListener("hashchange", () => {
   S.error = null; S.confirm = null;
   const r = route();

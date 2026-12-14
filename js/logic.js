@@ -224,20 +224,38 @@ export function adjustAfterSet(rows, j, cfg) {
 
 // ---------- Wochen & Streak ----------
 // Montag der Woche als "JJJJ-MM-TT" (lokale Zeit)
+export function dayKey(x) {
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+}
+
 export function weekKey(d) {
   const x = new Date(d); x.setHours(0, 0, 0, 0);
   x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  return dayKey(x);
 }
 // dates: Startzeiten der Trainings einer Person; Streak = Wochen in Folge mit erreichtem Ziel.
 // Die laufende Woche zählt mit, sobald das Ziel erreicht ist, bricht die Serie aber nicht, solange sie läuft.
-export function streak(dates, goal, now = new Date()) {
+export function protectedWeek(date, pauses) {
+  const monday = weekKey(date);
+  const sunday = new Date(monday + "T12:00:00");
+  sunday.setDate(sunday.getDate() + 6);
+  const end = dayKey(sunday);
+  return pauses.some(p => p.start <= end && (!p.end || p.end >= monday));
+}
+
+export function streak(dates, goal, now = new Date(), pauses = []) {
   const per = new Map();
   for (const d of dates) { const k = weekKey(d); per.set(k, (per.get(k) || 0) + 1) }
   const cur = new Date(now); const thisWeek = per.get(weekKey(cur)) || 0;
   let n = thisWeek >= goal ? 1 : 0;
   const w = new Date(cur); w.setDate(w.getDate() - 7);
-  while ((per.get(weekKey(w)) || 0) >= goal) { n++; w.setDate(w.getDate() - 7) }
+  // A break can bridge two successful weeks, but never adds a training.
+  const earliest = [...per.keys()].sort()[0];
+  while (earliest && weekKey(w) >= earliest) {
+    if ((per.get(weekKey(w)) || 0) >= goal) n++;
+    else if (!protectedWeek(w, pauses)) break;
+    w.setDate(w.getDate() - 7);
+  }
   return { streak: n, thisWeek };
 }
 

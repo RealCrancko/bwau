@@ -497,3 +497,13 @@ volleyball-video [data-closeup]{border-radius:16px}
 .muscle-row summary span{display:block;height:7px;margin-top:8px;border-radius:6px;background:linear-gradient(to right,var(--accent) var(--volume),var(--sunk) var(--volume))}
 .muscle-row a{overflow-wrap:anywhere}
 .muscle-row a b{white-space:nowrap;color:var(--accent)}
+
+details.recovery{display:block;padding:0 16px}
+.recovery summary{color:var(--ink);padding:14px 0;font-weight:700}
+.recovery form{padding-bottom:16px}
+.recovery form+.spread{border-top:1px solid var(--line);padding:10px 0}
+.recovery input[type=date]{min-width:0;max-width:100%}
+.on-break{border-top:4px solid var(--accent)}
+.on-break h2{display:flex;align-items:center;gap:8px}
+.on-break i{color:var(--accent);font-size:1.55rem}
+.cal i.recovery-day{box-shadow:inset 0 0 0 2px var(--stall)}
