@@ -432,7 +432,7 @@ function dayPickView() {
     <div class="daypick">
       <button class="good" data-act="pickDay" data-v="3"><i class="ph ph-lightning"></i><b>Guter Tag</b><span>3 Sätze pro Übung</span></button>
       <button data-act="pickDay" data-v="2"><i class="ph ph-battery-low"></i><b>Schlechter Tag</b><span>2 Sätze pro Übung</span></button>
-      <button class="light-day" data-act="pickDay" data-v="3" data-light="1"><i class="ph ph-barbell"></i><b>Schlechter Tag – weniger Kraft</b><span>3 Sätze · ca. 10 % weniger Gewicht</span></button>
+      <button class="light-day" data-act="pickDay" data-v="2" data-light="1"><i class="ph ph-barbell"></i><b>Schlechter Tag – weniger Kraft</b><span>2 Sätze · ca. 10 % weniger Gewicht</span></button>
     </div>
     <p class="small muted">Bei „Weniger Kraft“ runden wir auf deine Gewichtsstufen. Die Einheit zählt im Verlauf und lässt deine regulären Empfehlungen unverändert.</p>`;
 }
@@ -448,6 +448,10 @@ async function beginWorkout(daySets, light) {
 }
 
 // Day changes apply only to unfilled slots. Completed rows keep their set index.
+function trimUnusedThirdSet(rows) {
+  const third = rows[2];
+  if (rows.length === 3 && !third.id && !third.manual && !third.extra && third.r === "") rows.pop();
+}
 let changingDay = false;
 function changeDay(mode) {
   if (!active || changingDay) return;
@@ -456,12 +460,11 @@ function changeDay(mode) {
     return render();
   }
   const session = active;
-  const light = mode === "light", count = mode === "short" ? 2 : 3;
+  const light = mode === "light", count = mode === "good" ? 3 : 2;
   const history = L.historyByExercise(S.sets, woMap(), session.workoutId);
   const items = session.items.map(item => {
     const rows = item.rows.map(r => r.id ? { ...r, light: r.light ?? !!session.light } : { ...r });
-    const filled = r => r.id || r.manual || r.extra || r.r !== "";
-    if (count === 2 && rows.length === 3 && !filled(rows[2])) rows.pop();
+    if (count === 2) trimUnusedThirdSet(rows);
     const rec = recFor(item.exercise, history, light);
     const changed = light !== !!session.light;
     if (changed) {
@@ -552,8 +555,8 @@ function workoutView() {
     <label class="field" for="workoutMood">Stimmung ändern
       <select id="workoutMood">
         <option value="good" ${!active.light && active.daySets !== 2 ? "selected" : ""}>Guter Tag · 3 Sätze</option>
-        <option value="short" ${active.daySets === 2 ? "selected" : ""}>Schlechter Tag · 2 Sätze</option>
-        <option value="light" ${active.light ? "selected" : ""}>Weniger Kraft · 3 Sätze · ca. −10 %</option>
+        <option value="short" ${!active.light && active.daySets === 2 ? "selected" : ""}>Schlechter Tag · 2 Sätze</option>
+        <option value="light" ${active.light ? "selected" : ""}>Weniger Kraft · 2 Sätze · ca. −10 %</option>
       </select>
       ${!active.light && active.items.some(it => it.rows.some(r => r.id && r.light)) ? "Leichte Sätze erfasst. Deine reguläre Empfehlung bleibt geschützt." : ""}
     </label>
@@ -709,6 +712,10 @@ function reconcileActive() {
   if (!active) return;
   const w = S.workouts.find(x => x.id === active.workoutId);
   if (w && !w.ended_at) {
+    if (active.light && active.daySets === 3) {
+      active.daySets = 2;
+      for (const item of active.items) trimUnusedThirdSet(item.rows);
+    }
     for (const item of active.items) {
       const cfg = cfgFor(item.exercise);
       if (!cfg.machine || cfg.step !== 5) continue;
