@@ -1,4 +1,4 @@
-import { advise, e1rm, historyByExercise } from "./logic.js?v=kraft1";
+import { advise, e1rm, historyByExercise } from "./logic.js?v=stack1";
 
 function bestEstimate(sets) {
   return sets.reduce((best, s) => s.w > 0 && s.r <= 15 ? Math.max(best, e1rm(s.w, s.r)) : best, 0);

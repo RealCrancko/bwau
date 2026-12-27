@@ -2,11 +2,11 @@ import "./volleyball-video.js?v=rally1";
 import { createApi, DEMO } from "./api.js?v=kraft1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
-import * as L from "./logic.js?v=kraft1";
+import * as L from "./logic.js?v=stack1";
 
 import { nativeTimer, iPhoneWeb, shortcutURL, nativePause } from "./iphone-timer.js";
 
-import { analyzeWorkout } from "./training-analysis.js?v=kraft1";
+import { analyzeWorkout } from "./training-analysis.js?v=stack1";
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(preference) {
@@ -102,7 +102,7 @@ const nameOf = id => S.profiles.find(p => p.id === id)?.name || "Unbekannt";
 const allExercises = () => [...new Set([...L.DEFAULT_EXERCISES, ...S.custom, ...S.sets.map(s => s.exercise)])].sort((a, b) => a.localeCompare(b, "de"));
 function cfgFor(ex) {
   const s = S.settings.get(ex) || {};
-  return { min: s.rep_min ?? S.profile?.rep_min ?? 6, max: s.rep_max ?? S.profile?.rep_max ?? 8, step: s.step ?? undefined, custom: s.rep_min != null || s.rep_max != null || s.step != null, note: s.note || "" };
+  return { min: s.rep_min ?? S.profile?.rep_min ?? 6, max: s.rep_max ?? S.profile?.rep_max ?? 8, machine: L.isMachine(ex), step: s.step ?? (L.isMachine(ex) ? 5 : undefined), custom: s.rep_min != null || s.rep_max != null || s.step != null, note: s.note || "" };
 }
 function recFor(ex, history, light = false) {
   const e = history.get(ex); if (!e || !e.sessions.length) return null;
@@ -471,7 +471,7 @@ function changeDay(mode) {
         else if (light && +row.w > 0) {
           row.beforeLight = row.w;
           const step = cfgFor(item.exercise).step ?? L.defaultStep(item.exercise, +row.w);
-          row.w = L.lightTarget({ w: +row.w, c: { step } }).w;
+          row.w = L.lightTarget({ w: +row.w, c: { step, machine: L.isMachine(item.exercise) } }).w;
         } else if (!light && row.beforeLight != null) {
           row.w = row.beforeLight;
           delete row.beforeLight;
@@ -532,7 +532,7 @@ function workoutView() {
         <span class="h">Satz</span><span class="h">kg</span><span class="h">Wdh.</span><span></span>
         ${it.rows.map((r, j) => `
           <span class="i">${j + 1}</span>
-          <input id="w-${i}-${j}" type="number" inputmode="decimal" step="0.25" min="0" value="${r.w}" data-i="${i}" data-j="${j}" data-f="w" aria-label="Gewicht Satz ${j + 1}" class="${r.id ? "done" : ""}" ${r.id ? "readonly" : ""}>
+          <input id="w-${i}-${j}" type="number" inputmode="decimal" step="${cfgFor(it.exercise).step ?? 0.25}" min="0" value="${r.w}" data-i="${i}" data-j="${j}" data-f="w" aria-label="Gewicht Satz ${j + 1}" class="${r.id ? "done" : ""}" ${r.id ? "readonly" : ""}>
           <input id="r-${i}-${j}" type="number" inputmode="numeric" min="1" value="${r.r}" placeholder="${r.tr ?? (rec ? rec.reps : "")}" data-i="${i}" data-j="${j}" data-f="r" aria-label="Wiederholungen Satz ${j + 1}" class="${r.id ? "done" : ""}" ${r.id ? "readonly" : ""}>
           <button class="tick ${r.id ? "on" : ""}" data-act="tick" data-i="${i}" data-j="${j}" aria-label="${r.id ? "Satz ${j + 1} zurücknehmen" : "Satz ${j + 1} abhaken"}" aria-pressed="${!!r.id}"><i class="ph ph-check"></i></button>${r.id ? feedbackEditor(r.id, r.feedback) : ""}`).join("")}
       </div>
@@ -708,7 +708,17 @@ async function checkAutoEnd() {
 function reconcileActive() {
   if (!active) return;
   const w = S.workouts.find(x => x.id === active.workoutId);
-  if (w && !w.ended_at) return;
+  if (w && !w.ended_at) {
+    for (const item of active.items) {
+      const cfg = cfgFor(item.exercise);
+      if (!cfg.machine || cfg.step !== 5) continue;
+      for (const row of item.rows) {
+        if (!row.id && !row.manual && row.r === "" && +row.w > 0) row.w = L.machineWeight(+row.w, cfg);
+      }
+    }
+    saveActive();
+    return;
+  }
   const t = active.title;
   active = null; saveActive(); rest = null; saveRest(); releaseAwake();
   if (w?.ended_at && route() === "training") location.hash = "analyse/" + w.id;

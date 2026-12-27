@@ -100,7 +100,22 @@ function summarize(s) {
   s.e1 = Math.max(...real.map(x => e1rm(x.w, x.r)));
 }
 
+export function isMachine(name) {
+  return /maschine|machine|kabel|cable|beinpresse|hackenschmidt|brustpresse|schulterpresse|beinstrecker|beinbeuger|latzug|leg press|leg curl|leg extension|pec deck/i.test(name);
+}
+
+// Keep explicit equipment settings for gyms with different stacks.
+export function machineWeight(w, cfg, direction = 0) {
+  w = +w;
+  if (!cfg.machine || cfg.step !== 5) return direction ? round4(w + direction * cfg.step) : w;
+  if (!w && !direction) return 0;
+  const n = w / 5;
+  const units = direction > 0 ? Math.floor(n) + 1 : direction < 0 ? Math.ceil(n) - 1 : Math.round(n);
+  return Math.max(5, units * 5);
+}
+
 export function autoStep(e) {
+  if (isMachine(e.name)) return 5;
   const ws = [...new Set(e.sessions.map(s => s.ww))].sort((a, b) => a - b);
   let st = Infinity;
   for (let i = 1; i < ws.length; i++) { const d = ws[i] - ws[i - 1]; if (d >= 1.25 && d < st) st = d }
@@ -113,6 +128,13 @@ export function autoStep(e) {
 
 // cfg: {min, max, step?}
 export function advise(e, cfg) {
+  if (!isMachine(e.name)) return advice(e, cfg);
+  const rec = advice(e, { ...cfg, machine: true, step: cfg.step ?? 5 });
+  if (rec.c.step !== 5) return rec;
+  return { ...rec, w: machineWeight(rec.w, rec.c) };
+}
+
+function advice(e, cfg) {
   const last = e.sessions.at(-1);
   const regular = e.sessions.filter(s => !s.light);
   if (!regular.length) {
@@ -122,7 +144,7 @@ export function advise(e, cfg) {
       note: "Bisher nur leichte Einheiten. Wähle dein reguläres Gewicht selbst." };
   }
   if (regular.length !== e.sessions.length) {
-    return { ...advise({ ...e, sessions: regular }, cfg), last };
+    return { ...advice({ ...e, sessions: regular }, cfg), last };
   }
   if (!e.sessions.some(session => session.sets.some(set => hasExternalLimit(set.feedback)))) {
     return adviseFromPerformance(e, cfg);
@@ -154,19 +176,19 @@ export function hasExternalLimit(feedback) {
 
 function adviseFromPerformance(e, cfg) {
   const S = e.sessions, L = S[S.length - 1], w = L.ww;
-  const c = { min: cfg.min, max: cfg.max, step: cfg.step ?? autoStep(e) };
+  const c = { machine: cfg.machine, min: cfg.min, max: cfg.max, step: cfg.step ?? autoStep(e) };
   const streak = []; for (let i = S.length - 1; i >= 0 && S[i].ww === w; i--) streak.unshift(S[i]);
-  if (L.top >= c.max) return { kind: "up", label: "Steigern", w: round4(w + c.step), reps: c.min, goal: `Ziel: ${c.min}+ Wdh.`, c, last: L };
+  if (L.top >= c.max) return { kind: "up", label: "Steigern", w: machineWeight(w, c, 1), reps: c.min, goal: `Ziel: ${c.min}+ Wdh.`, c, last: L };
   const prev = S[S.length - 2];
-  if (L.top < c.min && prev && prev.ww === w && prev.top < c.min)
-    return { kind: "down", label: "Runter", w: round4(Math.max(0, w - c.step)), reps: c.min, goal: `Ziel: ${c.min}-${c.max} Wdh.`, c, last: L,
+  if ((!c.machine || c.step !== 5 || w > 5) && L.top < c.min && prev && prev.ww === w && prev.top < c.min)
+    return { kind: "down", label: "Runter", w: Math.max(0, machineWeight(w, c, -1)), reps: c.min, goal: `Ziel: ${c.min}-${c.max} Wdh.`, c, last: L,
       note: `Zweimal unter ${c.min} Wdh. mit ${fmtW(w)} kg.` };
   const reps = Math.min(L.top + 1, c.max);
   const goal = `Ziel: ${reps} Wdh. im 1. Satz`;
   if (streak.length >= 4) {
     const early = Math.max(...streak.slice(0, -3).map(s => s.top)), late = Math.max(...streak.slice(-3).map(s => s.top));
     if (late <= early) return { kind: "stall", label: "Stagniert", w, reps, goal, c, last: L,
-      note: `Seit ${streak.length} Einheiten ${fmtW(w)} kg ohne neue Bestleistung. Idee: eine Woche mit ${fmtW(round4(w * 0.9))} kg (−10 %), dann neu anlaufen.` };
+      note: `Seit ${streak.length} Einheiten ${fmtW(w)} kg ohne neue Bestleistung. ${c.machine && c.step === 5 && w <= 5 ? "Bleib bei der kleinsten Stufe." : `Idee: eine Woche mit ${fmtW(lightTarget({ w, c }).w)} kg, dann neu anlaufen.`}` };
   }
   return { kind: "hold", label: "Halten", w, reps, goal, c, last: L };
 }
@@ -203,6 +225,7 @@ export const isBarbell = name => /Langhantel/.test(name);
 
 // Stufe ohne Verlauf (neue Übung): Langhantel 2,5 kg, sonst 5 kg, bei leichten Gewichten kleiner
 export function defaultStep(name, w) {
+  if (isMachine(name)) return 5;
   let st = /Langhantel|EZ|Kurzhantel/.test(name) ? 2.5 : 5;
   if (w > 0 && st > w * 0.15) st = w < 30 ? 2 : 2.5;
   return st;
@@ -211,7 +234,8 @@ export function defaultStep(name, w) {
 // Round the reduction to available increments, keeping a positive load.
 export function lightTarget(rec) {
   if (!rec || rec.onlyLight) return rec;
-  const { w, c } = rec;
+  const { c } = rec;
+  const w = c.machine && c.step === 5 ? machineWeight(rec.w, c) : rec.w;
   const drop = Math.max(1, Math.round(w * 0.1 / c.step)) * c.step;
   const reduced = drop < w ? round4(w - drop) : w;
   return { ...rec, w: reduced, kind: "hold", label: "Leicht", reps: c.min,
@@ -227,14 +251,14 @@ export function adjustAfterSet(rows, j, cfg) {
   if (hasExternalLimit(done.feedback)) {
     for (const row of rows.slice(j + 1)) {
       if (row.id) continue;
-      if (!row.manual) row.w = w;
+      if (!row.manual) row.w = machineWeight(w, cfg);
       row.tr = done.plannedReps ?? cfg.min;
     }
     return "Anderer begrenzender Faktor vermerkt. Für die nächsten Sätze bleiben Gewicht und Wiederholungsziel beim bisherigen Plan.";
   }
-  let nextW = w, hint;
-  if (!cfg.light && r >= cfg.max + 2) { nextW = round4(w + cfg.step); hint = `${r} Wdh. war deutlich mehr als geplant. Nächster Satz mit ${fmtW(nextW)} kg.` }
-  else if (r < cfg.min - 1 && w - cfg.step > 0) { nextW = round4(w - cfg.step); hint = `${r} Wdh. war zu schwer. Nächster Satz mit ${fmtW(nextW)} kg.` }
+  let nextW = machineWeight(w, cfg), hint;
+  if (!cfg.light && r >= cfg.max + 2) { nextW = machineWeight(w, cfg, 1); hint = `${r} Wdh. war deutlich mehr als geplant. Nächster Satz mit ${fmtW(nextW)} kg.` }
+  else if (r < cfg.min - 1 && w - cfg.step > 0) { nextW = machineWeight(w, cfg, -1); hint = `${r} Wdh. war zu schwer. Nächster Satz mit ${fmtW(nextW)} kg.` }
   const nextReps = nextW === w ? Math.max(1, r - 1) : cfg.min;
   for (const row of rows.slice(j + 1)) {
     if (row.id) continue;
