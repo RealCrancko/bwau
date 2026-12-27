@@ -447,6 +447,61 @@ async function beginWorkout(daySets, light) {
   });
 }
 
+// Day changes apply only to unfilled slots. Completed rows keep their set index.
+let changingDay = false;
+function changeDay(mode) {
+  if (!active || changingDay) return;
+  if (active.items.some(it => it.rows.some(r => pendingSets.has(r)))) {
+    toast("Dein Satz wird noch gespeichert. Versuch es gleich noch einmal.");
+    return render();
+  }
+  const session = active;
+  const light = mode === "light", count = mode === "short" ? 2 : 3;
+  const history = L.historyByExercise(S.sets, woMap(), session.workoutId);
+  const items = session.items.map(item => {
+    const rows = item.rows.map(r => r.id ? { ...r, light: r.light ?? !!session.light } : { ...r });
+    const filled = r => r.id || r.manual || r.extra || r.r !== "";
+    if (count === 2 && rows.length === 3 && !filled(rows[2])) rows.pop();
+    const rec = recFor(item.exercise, history, light);
+    const changed = light !== !!session.light;
+    if (changed) {
+      for (const row of rows) {
+        if (row.id || row.manual || row.r !== "") continue;
+        if (rec) row.w = rec.w;
+        else if (light && +row.w > 0) {
+          row.beforeLight = row.w;
+          const step = cfgFor(item.exercise).step ?? L.defaultStep(item.exercise, +row.w);
+          row.w = L.lightTarget({ w: +row.w, c: { step } }).w;
+        } else if (!light && row.beforeLight != null) {
+          row.w = row.beforeLight;
+          delete row.beforeLight;
+        }
+        delete row.tr;
+      }
+    }
+    while (rows.length < count) {
+      const last = rows.at(-1);
+      const w = changed ? rec?.w ?? last?.w ?? "" : last?.w ?? rec?.w ?? "";
+      rows.push({ w, r: "", id: null, beforeLight: last?.beforeLight, tr: changed ? undefined : last?.tr });
+    }
+    return { ...item, rows, hint: changed ? null : item.hint };
+  });
+  // Even after switching back, a logged light set protects this workout.
+  const source = light || items.some(it => it.rows.some(r => r.id && r.light)) ? "app-light" : "app";
+  const workout = woMap().get(session.workoutId);
+  changingDay = true;
+  $("#view").inert = true;
+  return guard(async () => {
+    if (workout?.source !== source) await api.updateWorkout(session.workoutId, { source });
+    if (active !== session) return;
+    if (workout) workout.source = source;
+    Object.assign(session, { items, light, daySets: count });
+    saveActive();
+    render();
+    toast("Stimmung geändert · Deine Eingaben bleiben erhalten.");
+  }).finally(() => { changingDay = false; $("#view").inert = false });
+}
+
 // ---------- Training: Logger ----------
 const elapsed = from => {
   const s = Math.max(0, Math.floor((Date.now() - new Date(from)) / 1000));
@@ -492,8 +547,16 @@ function workoutView() {
     </section>`;
   }).join("");
   const discard = S.confirm === "discard";
-  return `<div class="top"><div><h1>${esc(active.title)}</h1>${active.light ? '<span class="chip">Weniger Kraft · leichtes Training</span>' : ""}<p class="muted num"><span id="elapsed">${elapsed(active.startedAt)}</span>, ${nSets(doneCount)} erledigt</p></div>
+  return `<div class="top"><div><h1>${esc(active.title)}</h1><p class="muted num"><span id="elapsed">${elapsed(active.startedAt)}</span>, ${nSets(doneCount)} erledigt</p></div>
       <button class="btn" data-act="finish"><i class="ph ph-check"></i>Beenden</button></div>
+    <label class="field" for="workoutMood">Stimmung ändern
+      <select id="workoutMood">
+        <option value="good" ${!active.light && active.daySets !== 2 ? "selected" : ""}>Guter Tag · 3 Sätze</option>
+        <option value="short" ${active.daySets === 2 ? "selected" : ""}>Schlechter Tag · 2 Sätze</option>
+        <option value="light" ${active.light ? "selected" : ""}>Weniger Kraft · 3 Sätze · ca. −10 %</option>
+      </select>
+      ${!active.light && active.items.some(it => it.rows.some(r => r.id && r.light)) ? "Leichte Sätze erfasst. Deine reguläre Empfehlung bleibt geschützt." : ""}
+    </label>
     ${cards || '<div class="empty">Noch keine Übung. Füg unten die erste hinzu.</div>'}
     <form class="card" id="addExForm">
       <label class="field" for="newEx">Übung hinzufügen<input id="newEx" type="text" list="exlist" autocomplete="off" placeholder="z. B. Latzug (Kabel)"></label>
@@ -563,7 +626,7 @@ async function tick(i, j) {
   const it = active.items[i], row = it.rows[j];
   if (pendingSets.has(row)) return;
   if (row.id) {
-    await guard(async () => { await api.deleteSet(row.id); S.sets = S.sets.filter(s => s.id !== row.id); store.set(feedbackKey({ workout_id: active.workoutId, id: row.id }), null); row.id = null; row.feedback = null; active.lastAt = Date.now(); saveActive(); render() });
+    await guard(async () => { await api.deleteSet(row.id); S.sets = S.sets.filter(s => s.id !== row.id); store.set(feedbackKey({ workout_id: active.workoutId, id: row.id }), null); row.id = null; row.light = false; row.feedback = null; active.lastAt = Date.now(); saveActive(); render() });
     return;
   }
   const wIn = $(`#w-${i}-${j}`), rIn = $(`#r-${i}-${j}`);
@@ -578,7 +641,7 @@ async function tick(i, j) {
   pendingSets.add(row);
   const saved = guard(async () => {
     const s = await api.addSet({ workout_id: active.workoutId, exercise: it.exercise, set_index: j, weight: w, reps: r });
-    row.id = s.id; S.sets.push(s); active.lastAt = Date.now(); saveActive();
+    row.id = s.id; row.light = !!active.light; S.sets.push(s); active.lastAt = Date.now(); saveActive();
     // Restliche Sätze an die gerade geschaffte Leistung anpassen
     it.lastAdjustedId = s.id;
     adjustUpcoming(it, j);
@@ -1543,7 +1606,7 @@ document.addEventListener("click", async ev => {
     case "confirmNo": S.confirm = null; return render();
     case "saveFeedback": return applyFeedback(b);
     case "tick": return tick(i, j);
-    case "addRow": { const it = active.items[i], last = it.rows.at(-1); it.rows.push({ w: last ? last.w : "", r: "", id: null, tr: last?.tr }); saveActive(); return render() }
+    case "addRow": { const it = active.items[i], last = it.rows.at(-1); it.rows.push({ w: last ? last.w : "", r: "", id: null, extra: true, tr: last?.tr }); saveActive(); return render() }
     case "removeEx": {
       const it = active.items[i];
       if (it.rows.some(r => r.id)) { toast("Nimm erst die abgehakten Sätze zurück."); return }
@@ -1639,6 +1702,7 @@ document.addEventListener("input", ev => {
 });
 
 document.addEventListener("change", ev => {
+  if (ev.target.id === "workoutMood") return changeDay(ev.target.value);
   if (ev.target.id === "muscleDays") {
     $("#muscleRows").innerHTML = muscleBreakdown(Number(ev.target.value));
     return;
