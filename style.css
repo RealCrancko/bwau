@@ -127,6 +127,9 @@ input.gone{text-decoration:line-through;opacity:.45}
 .daypick button i{font-size:28px}
 .daypick .good{background:var(--accent);color:var(--accent-ink)}
 .daypick .good span{color:var(--accent-ink);opacity:.85}
+.daypick .light-day{grid-column:1/-1;min-height:0;display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:14px}
+.daypick .light-day i{grid-row:span 2}
+.daypick .light-day b{font-size:1.12rem}
 .daypick button:active{transform:scale(.98)}
 
 /* Feed & Rangliste */

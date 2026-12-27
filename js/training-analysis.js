@@ -1,4 +1,4 @@
-import { advise, e1rm, historyByExercise } from "./logic.js?v=set-feedback-1";
+import { advise, e1rm, historyByExercise } from "./logic.js?v=kraft1";
 
 function bestEstimate(sets) {
   return sets.reduce((best, s) => s.w > 0 && s.r <= 15 ? Math.max(best, e1rm(s.w, s.r)) : best, 0);
@@ -16,7 +16,7 @@ export function analyzeWorkout(workout, workouts, sets, getConfig) {
   for (const name of new Set(mine.map(s => s.exercise))) {
     const exercise = history.get(name);
     const current = exercise.sessions.at(-1);
-    const previous = exercise.sessions.at(-2);
+    const previous = exercise.sessions.slice(0, -1).reverse().find(s => s.light === current.light);
     const cfg = getConfig(name);
     for (const s of current.sets) {
       totals.reps += s.r;
@@ -32,7 +32,7 @@ export function analyzeWorkout(workout, workouts, sets, getConfig) {
       priorReps: sameWeight.length ? Math.max(...sameWeight.map(s => s.r)) : null,
       record: priorBest > 0 && estimate > priorBest + 0.01 ? { priorBest, estimate } : null });
   }
-  const prev = before.filter(w => w.title === workout.title).sort((a,b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+  const prev = before.filter(w => w.title === workout.title && (w.source === "app-light") === (workout.source === "app-light")).sort((a,b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
   const priorSets = prev ? sets.filter(s => s.workout_id === prev.id) : [];
   const groups = new Map();
   for (const s of priorSets) groups.set(s.exercise, (groups.get(s.exercise) || 0) + 1);

@@ -1,12 +1,12 @@
 import "./volleyball-video.js?v=rally1";
-import { createApi, DEMO } from "./api.js?v=cardio-1";
+import { createApi, DEMO } from "./api.js?v=kraft1";
 import { VAPID_PUBLIC } from "./config.js?v=mwl20k1e";
 import { musclesFor, videoUrl } from "./muscles.js?v=mwl20k1e";
-import * as L from "./logic.js?v=recovery1";
+import * as L from "./logic.js?v=kraft1";
 
 import { nativeTimer, iPhoneWeb, shortcutURL, nativePause } from "./iphone-timer.js";
 
-import { analyzeWorkout } from "./training-analysis.js?v=analyse-1";
+import { analyzeWorkout } from "./training-analysis.js?v=kraft1";
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(preference) {
@@ -104,9 +104,10 @@ function cfgFor(ex) {
   const s = S.settings.get(ex) || {};
   return { min: s.rep_min ?? S.profile?.rep_min ?? 6, max: s.rep_max ?? S.profile?.rep_max ?? 8, step: s.step ?? undefined, custom: s.rep_min != null || s.rep_max != null || s.step != null, note: s.note || "" };
 }
-function recFor(ex, history) {
+function recFor(ex, history, light = false) {
   const e = history.get(ex); if (!e || !e.sessions.length) return null;
-  return L.advise(e, cfgFor(ex));
+  const rec = L.advise(e, cfgFor(ex));
+  return light ? L.lightTarget(rec) : rec;
 }
 
 async function loadMine() {
@@ -413,15 +414,14 @@ function startView() {
     ${others.length ? `<section class="list"><h2>Von deinen Freunden</h2>${others.map(planRow).join("")}</section>` : ""}`;
 }
 
-function makeItems(list, daySets) {
+function makeItems(list, daySets, light) {
   const h = L.historyByExercise(S.sets, woMap());
   return list.map(({ exercise, sets }) => {
-    const rec = recFor(exercise, h);
+    const rec = recFor(exercise, h, light);
     const n = daySets || sets || rec?.last.sets.length || 3;
     return { exercise, rows: Array.from({ length: n }, () => ({ w: rec ? rec.w : "", r: "", id: null })) };
   });
 }
-// Vor dem Start nach der Tagesform fragen: guter Tag 3 Sätze, schlechter Tag 2 Sätze pro Übung
 function startWorkout(title, list) {
   if (paused()) return toast("Beende zuerst deine Krankenpause unter Training.");
   S.pendingStart = { title, list }; render(); scrollTo(0, 0) }
@@ -432,16 +432,17 @@ function dayPickView() {
     <div class="daypick">
       <button class="good" data-act="pickDay" data-v="3"><i class="ph ph-lightning"></i><b>Guter Tag</b><span>3 Sätze pro Übung</span></button>
       <button data-act="pickDay" data-v="2"><i class="ph ph-battery-low"></i><b>Schlechter Tag</b><span>2 Sätze pro Übung</span></button>
+      <button class="light-day" data-act="pickDay" data-v="3" data-light="1"><i class="ph ph-barbell"></i><b>Schlechter Tag – weniger Kraft</b><span>3 Sätze · ca. 10 % weniger Gewicht</span></button>
     </div>
-    <p class="small muted">Gewichtsempfehlungen bleiben gleich, nur die Satzzahl ändert sich. Du kannst im Training jederzeit Sätze hinzufügen.</p>`;
+    <p class="small muted">Bei „Weniger Kraft“ runden wir auf deine Gewichtsstufen. Die Einheit zählt im Verlauf und lässt deine regulären Empfehlungen unverändert.</p>`;
 }
-async function beginWorkout(daySets) {
+async function beginWorkout(daySets, light) {
   if (paused()) { S.pendingStart = null; return render() }
   const { title, list } = S.pendingStart;
   await guard(async () => {
-    const wo = await api.startWorkout(title);
+    const wo = await api.startWorkout(title, light ? "app-light" : "app");
     S.workouts.push(wo); S.pendingStart = null;
-    active = { workoutId: wo.id, title, startedAt: wo.started_at, daySets, items: makeItems(list, daySets) };
+    active = { workoutId: wo.id, title, startedAt: wo.started_at, daySets, light, items: makeItems(list, daySets, light) };
     saveActive(); keepAwake(); render(); scrollTo(0, 0);
   });
 }
@@ -462,7 +463,7 @@ function workoutView() {
   const h = L.historyByExercise(S.sets, woMap(), active.workoutId);
   const doneCount = active.items.reduce((n, it) => n + it.rows.filter(r => r.id).length, 0);
   const cards = active.items.map((it, i) => {
-    const rec = recFor(it.exercise, h);
+    const rec = recFor(it.exercise, h, active.light);
     const last = rec?.last;
     return `<section class="card ${rec ? "k " + rec.kind : ""}">
       <div class="spread"><h3><a href="${exLink(S.me, it.exercise)}">${esc(it.exercise)}</a></h3>${rec ? `<span class="chip ${rec.kind}">${chipIcon(rec.kind)}${rec.label}</span>` : '<span class="chip">Neu</span>'}</div>
@@ -491,7 +492,7 @@ function workoutView() {
     </section>`;
   }).join("");
   const discard = S.confirm === "discard";
-  return `<div class="top"><div><h1>${esc(active.title)}</h1><p class="muted num"><span id="elapsed">${elapsed(active.startedAt)}</span>, ${nSets(doneCount)} erledigt</p></div>
+  return `<div class="top"><div><h1>${esc(active.title)}</h1>${active.light ? '<span class="chip">Weniger Kraft · leichtes Training</span>' : ""}<p class="muted num"><span id="elapsed">${elapsed(active.startedAt)}</span>, ${nSets(doneCount)} erledigt</p></div>
       <button class="btn" data-act="finish"><i class="ph ph-check"></i>Beenden</button></div>
     ${cards || '<div class="empty">Noch keine Übung. Füg unten die erste hinzu.</div>'}
     <form class="card" id="addExForm">
@@ -528,7 +529,7 @@ function feedbackEditor(id, feedback) {
 function adjustUpcoming(item, j) {
   const c = cfgFor(item.exercise);
   const rec = recFor(item.exercise, L.historyByExercise(S.sets, woMap(), active.workoutId));
-  item.hint = L.adjustAfterSet(item.rows, j, { ...c, step: rec?.c.step ?? c.step ?? L.defaultStep(item.exercise, +item.rows[j].w) });
+  item.hint = L.adjustAfterSet(item.rows, j, { ...c, light: active.light, step: rec?.c.step ?? c.step ?? L.defaultStep(item.exercise, +item.rows[j].w) });
 }
 
 function applyFeedback(button) {
@@ -1329,7 +1330,7 @@ function summaryView(id) {
     .sort((a, b) => (b.current.top - b.priorReps) - (a.current.top - a.priorReps))[0];
   const records = exercises.filter(e => e.record).length;
   const comparison = volumeChange !== null ? `Volumen gegenüber dem ${L.fmtD(report.previousPlan.started_at)}: ${volumeChange > 0 ? "+" : ""}${volumeChange} % bei gleichen Übungen und Satzzahlen.` : "";
-  return `<section class="hero"><span class="hero-k">Trainingsanalyse · ${L.fmtDT(workout.started_at)}</span>
+  return `<section class="hero"><span class="hero-k">Trainingsanalyse · ${L.fmtDT(workout.started_at)}${workout.source === "app-light" ? " · Weniger Kraft" : ""}</span>
     <h2>${esc(workout.title)}</h2><p>${exercises.length} ${exercises.length === 1 ? "Übung" : "Übungen"}${Number.isFinite(minutes) ? ` · ${minutes < 1 ? "unter 1 Min." : minutes + " Min."}` : ""}</p></section>
     <div class="kpis sum num"><div><b>${totals.sets}</b><span>Sätze</span></div><div><b>${totals.reps}</b><span>Wiederholungen</span></div>
     <div><b>${fmtVol(totals.volume)}</b><span>Trainingsvolumen</span></div><div><b>${records}</b><span>Neue 1RM-Schätzrekorde</span></div></div>
@@ -1590,7 +1591,7 @@ document.addEventListener("click", async ev => {
         toast(have ? `Plan „${w.title}“ aktualisiert und geteilt` : `Plan „${w.title}“ angelegt, deine Freunde sehen ihn jetzt`);
       });
     }
-    case "pickDay": return beginWorkout(+b.dataset.v);
+    case "pickDay": return beginWorkout(+b.dataset.v, b.dataset.light === "1");
     case "lbMode": S.lbMode = b.dataset.v; S.confirm = null; return render();
     case "newCh": S.newCh = b.dataset.v === "1"; return render();
     case "joinCh": return guard(async () => { await api.joinChallenge(+b.dataset.id); S.challenges = null; render() });
@@ -1723,7 +1724,7 @@ document.addEventListener("submit", async ev => {
     const name = L.normName($("#newEx").value || ""); if (!name) return;
     await guard(async () => {
       if (!allExercises().includes(name)) { await api.addExercise(name); S.custom.push(name) }
-      active.items.push(...makeItems([{ exercise: name }], active.daySets)); saveActive(); render();
+      active.items.push(...makeItems([{ exercise: name }], active.daySets, active.light)); saveActive(); render();
       $("#newEx")?.focus();
     });
   }

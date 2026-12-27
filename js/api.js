@@ -1,6 +1,6 @@
 // Datenzugriff: Supabase, oder ein Demo-Speicher im Browser, solange config.js leer ist.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=mwl20k1e";
-import { nameToEmail, pinToPassword } from "./logic.js?v=mwl20k1e";
+import { nameToEmail, pinToPassword } from "./logic.js?v=kraft1";
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_ANON_KEY;
 
@@ -43,10 +43,10 @@ function supabaseApi(sb) {
     async profiles() { return must(await sb.from("profiles").select("*")) },
     async updateProfile(patch) { must(await sb.from("profiles").update(patch).eq("id", me)) },
 
-    async myWorkouts() { return pageAll(() => sb.from("workouts").select("id,title,started_at,ended_at").eq("user_id", me).order("started_at")) },
+    async myWorkouts() { return pageAll(() => sb.from("workouts").select("id,title,started_at,ended_at,source").eq("user_id", me).order("started_at")) },
     async mySets() { return pageAll(() => sb.from("sets").select("id,workout_id,exercise,set_index,weight,reps,performed_at").eq("user_id", me).order("id")) },
     async addCardio(row) { return must(await sb.from("workouts").insert(row).select().single()) },
-    async startWorkout(title) { return must(await sb.from("workouts").insert({ title, started_at: new Date().toISOString() }).select().single()) },
+    async startWorkout(title, source = "app") { return must(await sb.from("workouts").insert({ title, source, started_at: new Date().toISOString() }).select().single()) },
     async finishWorkout(id) { must(await sb.from("workouts").update({ ended_at: new Date().toISOString() }).eq("id", id)) },
     async deleteWorkout(id) { must(await sb.from("workouts").delete().eq("id", id)) },
     async addSet(s) { return must(await sb.from("sets").insert(s).select().single()) },
@@ -75,7 +75,7 @@ function supabaseApi(sb) {
 
     async updateWorkout(id, patch) { must(await sb.from("workouts").update(patch).eq("id", id)) },
     async updateSet(id, patch) { must(await sb.from("sets").update(patch).eq("id", id)) },
-    async userWorkouts(uid) { return pageAll(() => sb.from("workouts").select("id,title,started_at,ended_at").eq("user_id", uid).order("started_at")) },
+    async userWorkouts(uid) { return pageAll(() => sb.from("workouts").select("id,title,started_at,ended_at,source").eq("user_id", uid).order("started_at")) },
     async userSets(uid) { return pageAll(() => sb.from("sets").select("id,workout_id,exercise,set_index,weight,reps,performed_at").eq("user_id", uid).order("id")) },
     async weekWorkouts(since) { return pageAll(() => sb.from("workouts").select("user_id,started_at").not("ended_at", "is", null).gte("started_at", since)) },
     async exerciseSets(exercise, uids) { return pageAll(() => sb.from("sets").select("user_id,weight,reps,performed_at").eq("exercise", exercise).in("user_id", uids)) },
@@ -148,7 +148,7 @@ function demoApi() {
     async myWorkouts() { return wait(db.workouts.filter(w => w.user_id === me()).sort((a, b) => a.started_at.localeCompare(b.started_at))) },
     async mySets() { return wait(db.sets.filter(s => s.user_id === me())) },
     async addCardio(row) { const w = { ...row, id: id(), user_id: me() }; db.workouts.push(w); save(); return wait(w) },
-    async startWorkout(title) { const w = { id: id(), user_id: me(), title, started_at: new Date().toISOString(), ended_at: null }; db.workouts.push(w); save(); return wait(w) },
+    async startWorkout(title, source = "app") { const w = { id: id(), user_id: me(), title, source, started_at: new Date().toISOString(), ended_at: null }; db.workouts.push(w); save(); return wait(w) },
     async finishWorkout(wid) { db.workouts.find(w => w.id === wid).ended_at = new Date().toISOString(); save() },
     async deleteWorkout(wid) { db.workouts = db.workouts.filter(w => w.id !== wid); db.sets = db.sets.filter(s => s.workout_id !== wid); save() },
     async addSet(s) { const r = { id: id(), user_id: me(), performed_at: new Date().toISOString(), ...s }; db.sets.push(r); save(); return wait(r) },

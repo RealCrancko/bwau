@@ -77,7 +77,7 @@ export function historyByExercise(sets, workouts, excludeWorkout) {
     if (s.workout_id === excludeWorkout) continue;
     const e = ex.get(s.exercise) ?? { name: s.exercise, sessions: new Map() };
     const wo = workouts.get(s.workout_id);
-    const sess = e.sessions.get(s.workout_id) ?? { d: new Date(wo?.started_at ?? s.performed_at), title: wo?.title ?? "", sets: [] };
+    const sess = e.sessions.get(s.workout_id) ?? { d: new Date(wo?.started_at ?? s.performed_at), title: wo?.title ?? "", light: wo?.source === "app-light", sets: [] };
     sess.sets.push({ w: +s.weight, r: +s.reps, i: s.set_index ?? 0, id: s.id, feedback: s.feedback });
     e.sessions.set(s.workout_id, sess);
     ex.set(s.exercise, e);
@@ -114,6 +114,16 @@ export function autoStep(e) {
 // cfg: {min, max, step?}
 export function advise(e, cfg) {
   const last = e.sessions.at(-1);
+  const regular = e.sessions.filter(s => !s.light);
+  if (!regular.length) {
+    const c = { ...cfg, step: cfg.step ?? autoStep(e) };
+    return { kind: "hold", label: "Orientierung", w: last.ww, reps: c.min, c, last,
+      goal: `Ziel: ${c.min}–${c.max} Wdh.`, onlyLight: true,
+      note: "Bisher nur leichte Einheiten. Wähle dein reguläres Gewicht selbst." };
+  }
+  if (regular.length !== e.sessions.length) {
+    return { ...advise({ ...e, sessions: regular }, cfg), last };
+  }
   if (!e.sessions.some(session => session.sets.some(set => hasExternalLimit(set.feedback)))) {
     return adviseFromPerformance(e, cfg);
   }
@@ -198,6 +208,18 @@ export function defaultStep(name, w) {
   return st;
 }
 
+// Round the reduction to available increments, keeping a positive load.
+export function lightTarget(rec) {
+  if (!rec || rec.onlyLight) return rec;
+  const { w, c } = rec;
+  const drop = Math.max(1, Math.round(w * 0.1 / c.step)) * c.step;
+  const reduced = drop < w ? round4(w - drop) : w;
+  return { ...rec, w: reduced, kind: "hold", label: "Leicht", reps: c.min,
+    goal: `Ziel: ${c.min}–${c.max} Wdh.`,
+    note: reduced < w ? `Regulär ${fmtW(w)} kg. Heute ${fmtW(reduced)} kg.`
+      : "Passe die Belastung heute nach Gefühl an." };
+}
+
 // Nach einem Satz die restlichen Sätze anpassen.
 // rows: [{w, r, id, manual, tr}], j: gerade abgehakter Satz, cfg: {min, max, step}
 export function adjustAfterSet(rows, j, cfg) {
@@ -211,7 +233,7 @@ export function adjustAfterSet(rows, j, cfg) {
     return "Anderer begrenzender Faktor vermerkt. Für die nächsten Sätze bleiben Gewicht und Wiederholungsziel beim bisherigen Plan.";
   }
   let nextW = w, hint;
-  if (r >= cfg.max + 2) { nextW = round4(w + cfg.step); hint = `${r} Wdh. war deutlich mehr als geplant. Nächster Satz mit ${fmtW(nextW)} kg.` }
+  if (!cfg.light && r >= cfg.max + 2) { nextW = round4(w + cfg.step); hint = `${r} Wdh. war deutlich mehr als geplant. Nächster Satz mit ${fmtW(nextW)} kg.` }
   else if (r < cfg.min - 1 && w - cfg.step > 0) { nextW = round4(w - cfg.step); hint = `${r} Wdh. war zu schwer. Nächster Satz mit ${fmtW(nextW)} kg.` }
   const nextReps = nextW === w ? Math.max(1, r - 1) : cfg.min;
   for (const row of rows.slice(j + 1)) {
